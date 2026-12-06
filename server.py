@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+import argparse
+import copy
+import ipaddress
+import json
+import os
+import re
+import socket
+import threading
+import time
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent
+MINUTE = 60_000
+TIME_ZONE = ZoneInfo("Asia/Shanghai")
+CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
+TASK_ID = re.compile(r'[a-zA-Z0-9_-]{1,80}')
+KINDS = {'study', 'routine', 'eye', 'rest'}
+DEFAULTS = dict(start='17:00', deadline='20:30', game=10, exercise=0,
+                chinese=30, math=20, english=20, simple=15)
+MINUTE_DEFAULTS = ('game', 'exercise', 'chinese', 'math', 'english', 'simple')
+DINNER_ID = 'fixed-dinner'
+BATH_ID = 'fixed-bath'
+REWARD_AMOUNTS = {'game': 3, 'money': 1}
+FILES = {
+    '/': ('index.html', 'text/html; charset=utf-8'),
+    '/style.css': ('style.css', 'text/css; charset=utf-8'),
+    '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+    '/course.js': ('course.js', 'text/javascript; charset=utf-8'),
+    '/schedule.js': ('schedule.js', 'text/javascript; charset=utf-8'),
+    '/icon.png': ('icon.png', 'image/png'),
+    '/favicon.ico': ('favicon.ico', 'image/vnd.microsoft.icon'),
+    '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'),
+}
+
+
+class InputError(ValueError):
+    pass
+
+
+def validate(condition, message='请检查输入的内容。'):
+    if not condition:
+        raise InputError(message)
+
+
+def integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def times(body):
+    start, deadline = body.get('start'), body.get('deadline')
+    validate(all(isinstance(value, str) and CLOCK.fullmatch(value) for value in (start, deadline)),
+             '请填写开始和截止时间。')
+    validate(start < deadline, '截止时间要晚于开始时间。')
+    return {'start': start, 'deadline': deadline}
+
+
+def timestamp(day, clock):
+    return int(datetime.fromisoformat(f'{day}T{clock}').replace(tzinfo=TIME_ZONE).timestamp() * 1000)
+
+
+def make_task(task_id, name, kind, minutes, auto_for=None):
+    return dict(id=task_id, name=name, kind=kind, minutes=minutes, autoFor=auto_for,
+                startedAt=None, elapsedMs=0, finishedAt=None)
+
+
+def clean_tasks(raw):
+    validate(isinstance(raw, list) and len(raw) <= 100, '今晚最多可排 100 项。')
+    tasks, seen = [], set()
+    for task in raw:
+        validate(isinstance(task, dict))
+        task_id = task.get('id')
+        name = task.get('name')
+        kind = task.get('kind')
+        minutes = task.get('minutes')
+        anchor = task.get('autoFor')
+        validate(isinstance(task_id, str) and TASK_ID.fullmatch(task_id) and task_id not in seen)
+        validate(isinstance(name, str) and 1 <= len(name.strip()) <= 32, '卡片名称最多 32 个字。')
+        validate(isinstance(kind, str) and kind in KINDS)
+        validate(integer(minutes, 1, 720), '每张卡片请输入 1 到 720 分钟。')
+        validate(anchor is None or (kind == 'eye' and isinstance(anchor, str) and TASK_ID.fullmatch(anchor)))
+        tasks.append(make_task(task_id, name.strip(), kind, minutes, anchor))
+        seen.add(task_id)
+    return tasks
+
+
+def daily_defaults(body):
+    result = times(body)
+    for key in MINUTE_DEFAULTS:
+        value = body.get(key)
+        validate(integer(value, 0, 720), '分钟数要在 0 到 720 之间。')
+        result[key] = value
+    return result
+
+
+def new_plan(defaults):
+    return dict(start=defaults['start'], deadline=defaults['deadline'], gameLimit=defaults['game'],
+                format=2, tasks=[], suppressed=[], phase='new', flag=None,
+                startedAt=None, gameStartedAt=None, gameEndsAt=None, gameUsedMs=0)
+
+
+def check_fixed_tasks(tasks):
+    dinner = next((task for task in tasks if task['id'] == DINNER_ID), None)
+    bath = tasks[-1] if tasks and tasks[-1]['id'] == BATH_ID else None
+    validate(dinner and dinner['name'] == '吃饭' and dinner['kind'] == 'routine' and
+             dinner['minutes'] == 45 and bath and bath['name'] == '洗漱' and
+             bath['kind'] == 'routine' and bath['minutes'] == 15,
+             '吃饭固定 45 分钟，洗漱固定 15 分钟并排在最后。')
+
+
+def assign_targets(plan, day):
+    cursor = timestamp(day, plan['start'])
+    for task in plan['tasks']:
+        if task['finishedAt'] is not None and task.get('plannedFinishAt') is not None:
+            cursor = task['plannedFinishAt']
+        else:
+            if task['kind'] != 'rest':
+                cursor += task['minutes'] * MINUTE
+            task['plannedFinishAt'] = cursor
+
+
+def game_bonus(plan):
+    flag = plan.get('flag') or {}
+    return flag.get('amount', 5) if flag.get('choice') == 'game' else 0
+
+
+def flag_target(plan, day):
+    return timestamp(day, plan['deadline']) - plan['gameLimit'] * MINUTE
+
+
+def flag_tier(delta):
+    if delta >= 5 * MINUTE:
+        return 'top'
+    return 'low' if delta < -2 * MINUTE else 'middle'
+
+
+def pending(plan):
+    return [task for task in plan['tasks'] if task['finishedAt'] is None]
+
+
+def elapsed(task, now):
+    return task['elapsedMs'] + (max(0, now - task['startedAt']) if task['startedAt'] is not None else 0)
+
+
+def start_next(plan, now):
+    remaining = pending(plan)
+    if remaining:
+        remaining[0]['startedAt'] = now
+
+
+def game_available(plan, day, now):
+    return max(0, min((plan['gameLimit'] + game_bonus(plan)) * MINUTE - plan['gameUsedMs'],
+                      timestamp(day, plan['deadline']) - now))
+
+
+def finish_game(plan, now):
+    end = min(now, plan['gameEndsAt'])
+    plan['gameUsedMs'] += max(0, end - plan['gameStartedAt'])
+    plan['gameStartedAt'] = None
+    plan['gameEndsAt'] = None
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        if path.exists():
+            self.data = json.loads(path.read_text(encoding='utf-8'))
+        else:
+            self.data = dict(revision=0, defaults=DEFAULTS.copy(), plans={})
+        stored_defaults = self.data['defaults']
+        if 'game' not in stored_defaults and stored_defaults == dict(start='16:30', deadline='21:30'):
+            stored_defaults = {}
+        self.data['defaults'] = {**DEFAULTS, **stored_defaults}
+
+    def write(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix('.tmp')
+        with temp.open('w', encoding='utf-8') as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, self.path)
+        self.data = data
+
+    def commit(self, plan, day, defaults=None):
+        self.write(dict(revision=self.data['revision'] + 1, defaults=defaults or self.data['defaults'],
+                        plans={**self.data['plans'], day: plan}))
+
+    def snapshot(self, day, now):
+        plan = self.data['plans'].get(day) or new_plan(self.data['defaults'])
+        if plan['gameEndsAt'] is not None and now >= plan['gameEndsAt']:
+            plan = plan.copy()
+            finish_game(plan, now)
+            self.commit(plan, day)
+        return dict(day=day, now=now, revision=self.data['revision'], defaults=self.data['defaults'],
+                    startAt=timestamp(day, plan['start']), deadlineAt=timestamp(day, plan['deadline']),
+                    rewardAmounts=REWARD_AMOUNTS, plan=plan)
+
+    def action(self, body, state):
+        plan = copy.deepcopy(state['plan'])
+        day, now = state['day'], state['now']
+        action = body.get('action')
+        phase = plan['phase']
+        remaining = pending(plan)
+        current = remaining[0] if remaining else None
+        defaults = None
+        is_course = plan.get('format') == 2
+        if action == 'setup':
+            validate(phase in {'new', 'draft'}, '今晚已经开始。')
+            settings = times(body)
+            limit = body.get('gameLimit')
+            validate(integer(limit, 0, 720), '游戏时间请输入 0 到 720 分钟。')
+            tasks = clean_tasks(body.get('tasks'))
+            check_fixed_tasks(tasks)
+            previous = plan.get('previousDraft')
+            if not previous and phase == 'draft':
+                previous = {key: value for key, value in plan.items() if key != 'previousDraft'}
+            plan = new_plan(self.data['defaults'])
+            plan.update(**settings, phase='draft', tasks=tasks, gameLimit=limit)
+            if previous:
+                plan['previousDraft'] = previous
+            assign_targets(plan, day)
+        elif action == 'save':
+            validate(phase in {'draft', 'active'} and plan['gameStartedAt'] is None and not plan.get('flag'),
+                     '今晚的任务已经完成。')
+            settings = times(body)
+            limit = body.get('gameLimit')
+            validate(integer(limit, 0, 720), '游戏上限请输入 0 到 720 分钟。')
+            tasks = clean_tasks(body.get('tasks'))
+            suppressed = body.get('suppressed')
+            validate(isinstance(suppressed, list) and len(suppressed) <= 100 and
+                     all(isinstance(item, str) and TASK_ID.fullmatch(item) for item in suppressed))
+            completed = [task for task in plan['tasks'] if task['finishedAt'] is not None]
+            validate(not {task['id'] for task in completed}.intersection(task['id'] for task in tasks))
+            if current and phase == 'active':
+                validate(tasks and tasks[0]['id'] == current['id'], '先做完当前任务，再调整它的位置。')
+            previous = {task['id']: task for task in remaining}
+            for task in tasks:
+                old = previous.get(task['id'])
+                if old:
+                    task.update(startedAt=old['startedAt'], elapsedMs=old['elapsedMs'])
+            plan.update(**settings, tasks=completed + tasks, gameLimit=limit, suppressed=suppressed)
+            if is_course:
+                check_fixed_tasks(plan['tasks'])
+                assign_targets(plan, day)
+            if phase == 'active' and not current:
+                start_next(plan, now)
+            if body.get('saveDefaults') is True:
+                defaults = {**state['defaults'], **settings}
+        elif action == 'defaults':
+            defaults = daily_defaults(body)
+        elif action == 'start':
+            validate(phase == 'draft' and remaining, '请先添加今晚要做的事。')
+            plan.update(phase='active', startedAt=now)
+            if is_course:
+                assign_targets(plan, day)
+            start_next(plan, now)
+        elif action == 'complete':
+            validate(phase == 'active' and current and body.get('id') == current['id'], '当前任务已更新。')
+            current.update(elapsedMs=elapsed(current, now), finishedAt=now)
+            if is_course and current['id'] == BATH_ID:
+                goal = flag_target(plan, day)
+                plan['flag'] = dict(tier=flag_tier(goal - now), at=now, targetAt=goal, choice=None)
+            start_next(plan, now)
+        elif action == 'rest':
+            validate(phase == 'active' and plan['gameStartedAt'] is None and
+                     (not current or current['kind'] not in {'eye', 'rest'}) and
+                     (not is_course or (current and current['id'] != BATH_ID)), '现在不能插入休息。')
+            rest = make_task(uuid4().hex, '先休息', 'rest', 5)
+            rest['startedAt'] = now
+            if current:
+                current.update(elapsedMs=elapsed(current, now), startedAt=None)
+                plan['tasks'].insert(plan['tasks'].index(current), rest)
+            else:
+                plan['tasks'].append(rest)
+            if is_course:
+                assign_targets(plan, day)
+        elif action == 'reorder':
+            validate(phase == 'active' and plan['gameStartedAt'] is None)
+            ids = body.get('ids')
+            by_id = {task['id']: task for task in remaining}
+            validate(isinstance(ids, list) and len(ids) == len(by_id) and
+                     all(isinstance(task_id, str) for task_id in ids) and set(ids) == set(by_id))
+            validate(not current or ids[0] == current['id'], '当前任务保持在第一项。')
+            detached = body.get('detached')
+            completed = [task for task in plan['tasks'] if task['finishedAt'] is not None]
+            if isinstance(detached, str) and detached in by_id and by_id[detached]['autoFor']:
+                anchor = by_id[detached]['autoFor']
+                plan['suppressed'] = list(dict.fromkeys([*plan['suppressed'], anchor]))
+                by_id[detached]['autoFor'] = None
+            plan['tasks'] = completed + [by_id[task_id] for task_id in ids]
+            if is_course:
+                check_fixed_tasks(plan['tasks'])
+                assign_targets(plan, day)
+        elif action == 'reward':
+            flag = plan.get('flag')
+            choice = body.get('choice')
+            validate(flag and flag['tier'] == 'top' and flag['choice'] is None and
+                     choice in ('game', 'money'), '奖励已选定或今天没有可选奖励。')
+            flag.update(choice=choice, amount=REWARD_AMOUNTS[choice], chosenAt=now)
+        elif action == 'gameStart':
+            available = game_available(plan, day, now)
+            flag = plan.get('flag')
+            validate(not flag or flag['tier'] != 'top' or flag['choice'], '先选一份奖励。')
+            validate(phase == 'active' and not remaining and plan['gameStartedAt'] is None and available > 0,
+                     '现在没有可开始的游戏时间。')
+            plan.update(gameStartedAt=now, gameEndsAt=now + available)
+        elif action == 'gameStop':
+            validate(plan['gameStartedAt'] is not None, '游戏计时已经结束。')
+            finish_game(plan, now)
+        elif action == 'finish':
+            validate(phase == 'active' and not remaining, '请先完成剩下的安排。')
+            flag = plan.get('flag')
+            validate(not flag or flag['tier'] != 'top' or flag['choice'], '先选一份奖励。')
+            if plan['gameStartedAt'] is not None:
+                finish_game(plan, now)
+            plan['phase'] = 'done'
+        else:
+            raise InputError('未识别的操作。')
+        self.commit(plan, day, defaults)
+
+
+def allowed_host(host):
+    try:
+        name = urlsplit(f'http://{host}').hostname
+        if name == 'localhost' or (name and name.endswith('.local')):
+            return True
+        address = ipaddress.ip_address(name)
+        return address.version == 4 and (address.is_private or address.is_loopback)
+    except (TypeError, ValueError):
+        return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        if len(args) > 1 and args[1] == '200' and args[0].startswith('GET /api/state '):
+            return
+        super().log_message(fmt, *args)
+
+    def respond(self, status, content, mime):
+        self.send_response(status)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(content)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def json(self, status, payload):
+        self.respond(status, json.dumps(payload, ensure_ascii=False).encode(), 'application/json; charset=utf-8')
+
+    def api(self, body=None):
+        store = self.server.store
+        with store.lock:
+            day = datetime.now(TIME_ZONE).date().isoformat()
+            now = time.time_ns() // 1_000_000
+            state = store.snapshot(day, now)
+            if body is not None:
+                if (body.get('day'), body.get('revision')) != (day, state['revision']):
+                    conflict = state
+                else:
+                    conflict = None
+                    store.action(body, state)
+                    state = store.snapshot(day, now)
+            else:
+                conflict = None
+        if conflict:
+            return self.json(409, {'error': '另一台设备或今天的记录有更新，已载入最新进度。', 'state': conflict})
+        self.json(200, state)
+
+    def do_GET(self):
+        if not allowed_host(self.headers.get('Host', '')):
+            return self.send_error(403)
+        if self.path == '/api/state':
+            self.api()
+        elif self.path in FILES:
+            name, mime = FILES[self.path]
+            self.respond(200, (ROOT / 'web' / name).read_bytes(), mime)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        host = self.headers.get('Host', '')
+        if (not allowed_host(host) or self.headers.get('Origin') not in (None, f'http://{host}') or
+                self.headers.get('X-Mario-Schedule') != '1'):
+            return self.send_error(403)
+        if self.path != '/api/state':
+            return self.send_error(404)
+        try:
+            length = self.headers.get('Content-Length', '')
+            validate(length.isascii() and length.isdecimal() and 0 < int(length) <= 65_536)
+            body = json.loads(self.rfile.read(int(length)))
+            validate(isinstance(body, dict))
+            self.api(body)
+        except (ValueError, UnicodeError) as error:
+            message = str(error) if isinstance(error, InputError) else '无法读取这次请求。'
+            self.json(400, {'error': message})
+        except OSError:
+            self.json(500, {'error': 'Mac 暂时无法保存，请稍后重试。'})
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Mario Schedule 家庭日程')
+    parser.add_argument('--bind', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--data', type=Path, default=ROOT / 'data' / 'schedule.json')
+    parser.add_argument('--open', action='store_true', help='启动时打开浏览器')
+    args = parser.parse_args()
+    with ThreadingHTTPServer((args.bind, args.port), Handler) as server:
+        server.store = Store(args.data)
+        port = server.server_port
+        print(f'Mac 打开 http://localhost:{port}', flush=True)
+        if args.bind == '0.0.0.0':
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    probe.connect(('192.168.0.1', 80))
+                    address = probe.getsockname()[0]
+                    print(f'iPad 同一家庭网络打开 http://{address}:{port}', flush=True)
+            except OSError:
+                pass
+        if args.open:
+            threading.Thread(target=webbrowser.open, args=(f'http://localhost:{port}',), daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == '__main__':
+    main()
