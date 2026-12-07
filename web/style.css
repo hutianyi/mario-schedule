@@ -78,7 +78,7 @@ input[type="time"] { appearance: none; text-align: start; }
 .course { padding: 0; }
 #course { display: block; width: 100%; height: clamp(114px, 23vw, 156px); image-rendering: pixelated; background: #5893d1; }
 .course-info { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; padding: 9px 12px; color: var(--muted); font-size: .86rem; }
-.course-info span:last-child { color: var(--yellow); }
+.course-info [data-goal] { color: var(--yellow); }
 .schedule-alert {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 8px 15px; padding: 9px 12px; border-bottom: 1px solid #705a92;
@@ -98,14 +98,12 @@ input[type="time"] { appearance: none; text-align: start; }
 .hero h2 { font-size: clamp(1.45rem, 5.5vw, 2.6rem); overflow-wrap: anywhere; }
 .hero .primary, .hero .form-actions { margin-top: 12px; }
 .hero .form-actions .primary { margin-top: 0; }
-.eyebrow, .elapsed, .next { color: var(--muted); line-height: 1.45; }
-.eyebrow { margin-bottom: 5px; font-size: .84rem; }
-.elapsed, .next { margin-top: 7px; }
-.feedback { margin: 11px 0; color: var(--teal); font-weight: 720; }
-.rest-button { margin-top: 1px; }
+.elapsed { color: var(--muted); line-height: 1.45; margin-top: 7px; }
+.rest-button { margin-top: 9px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .section-head > span, .empty, .planned { color: var(--muted); font-size: .83rem; }
 .task-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.completed > summary { cursor: pointer; font-weight: 700; }
 .task-row {
   display: flex; align-items: center; gap: 9px; min-height: 62px;
   padding: 8px 10px 8px 15px; position: relative;
@@ -124,8 +122,6 @@ input[type="time"] { appearance: none; text-align: start; }
 .estimate { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .estimate input { width: 53px; padding: 4px; text-align: center; }
 .estimate input::-webkit-inner-spin-button { appearance: none; }
-.game-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 43px; margin-top: 9px; padding-inline: 12px; border: 2px dashed #8b739f; color: #ebdcf7; }
-.game-row span { color: var(--muted); font-size: .81rem; }
 .drop-space { border: 2px dashed var(--teal); background: #342f4b; }
 .floating-card { position: fixed; z-index: 10; pointer-events: none; margin: 0; border-color: var(--teal); box-shadow: 5px 5px 0 #0f0c1c; }
 .sorting-cards, .sorting-cards * { cursor: grabbing !important; }

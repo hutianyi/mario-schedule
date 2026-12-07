@@ -46,30 +46,39 @@ export function gameGoalNotice(plan, result) {
   const tasksLeft = remainingTasks(plan).length > 0;
   if (plan.phase === 'done' || (plan.phase === 'active' && !tasksLeft)) return null;
 
+  const doingTasks = plan.phase === 'active';
   const goal = result.game + result.gameGap;
   const goalLabel = `${plan.gameUsedMs > 0 ? '剩余目标' : '目标'} ${timeLeft(goal)}`;
   const free = result.free > 0 ? `还有 ${timeLeft(result.free)}自由时间` : '自由时间刚好用完';
   if (tasksLeft && result.short > 0) {
-    const short = `剩余任务预计超出截止时间 ${Math.ceil(result.short / MINUTE)} 分钟`;
+    const shortMinutes = Math.ceil(result.short / MINUTE);
+    if (doingTasks) {
+      const short = `任务还差约 ${shortMinutes} 分钟`;
+      return { tone: 'conflict', title: goal > 0 ? `预计没有游戏时间，${short}` : short };
+    }
+    const short = `剩余任务预计超出截止时间 ${shortMinutes} 分钟`;
     return goal > 0 ? { tone: 'conflict', title: '预计没有游戏时间', detail: `${goalLabel} · ${short}` } :
       { tone: 'conflict', title: short };
   }
   if (goal === 0) {
-    return { tone: 'ready', title: '今晚没有安排游戏', detail: result.free > 0 ? free : '任务刚好排到截止时间' };
+    const detail = result.free > 0 ? free : doingTasks ? undefined : '任务刚好排到截止时间';
+    return { tone: 'ready', title: '今晚没有安排游戏', detail };
   }
   if (result.game === 0) {
     const reason = tasksLeft ? '任务刚好排到截止时间' : '已到今晚截止时间';
-    return { tone: 'conflict', title: tasksLeft ? '预计没有游戏时间' : '今晚游戏时间已到', detail: `${goalLabel} · ${reason}` };
+    return { tone: 'conflict', title: tasksLeft ? '预计没有游戏时间' : '今晚游戏时间已到',
+      detail: doingTasks ? undefined : `${goalLabel} · ${reason}` };
   }
 
   if (result.gameGap > 0) {
     if (result.gameGap < MINUTE && goal >= MINUTE && result.game >= MINUTE) {
-      return { tone: 'reduced', title: `预计能玩接近 ${timeLeft(goal)}`, detail: '离游戏目标还差不到 1 分钟' };
+      return { tone: 'reduced', title: `预计能玩接近 ${timeLeft(goal)}`,
+        detail: doingTasks ? undefined : '离游戏目标还差不到 1 分钟' };
     }
-    return { tone: 'reduced', title: `预计能玩 ${timeLeft(result.game)}`, detail: goalLabel };
+    return { tone: 'reduced', title: `预计能玩 ${timeLeft(result.game)}`, detail: doingTasks ? undefined : goalLabel };
   }
   const tone = Math.floor(result.free / MINUTE) <= LOW_FREE_MINUTES ? 'reduced' : 'ready';
-  return { tone, title: `预计能玩满 ${timeLeft(goal)}`, detail: free };
+  return { tone, title: `预计能玩满 ${timeLeft(goal)}`, detail: doingTasks && result.free === 0 ? undefined : free };
 }
 
 export function withEyeBreaks(tasks, suppressed, newEye) {

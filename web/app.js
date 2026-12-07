@@ -30,7 +30,6 @@ let busy = false;
 let polling = false;
 let saveTimer;
 let request;
-let lastCompleted;
 let sorting;
 let customOpen = false;
 let wizard;
@@ -42,6 +41,7 @@ let draftConflictDay;
 
 const fixedTask = task => state.plan.format === 2 && [DINNER, BATH].includes(task.id);
 const lockedBath = task => state.plan.format === 2 && task.id === BATH;
+const isWashTask = task => task.name === '洗漱';
 
 function announce(message) {
   notice.textContent = message;
@@ -97,7 +97,6 @@ async function refresh() {
       if (state && next.plan.phase !== state.plan.phase) editing = false;
       accept(next);
       draft = undefined;
-      lastCompleted = undefined;
       render();
     } else {
       accept(next);
@@ -191,7 +190,6 @@ async function perform(action, fields = {}) {
       if (!await flush()) return;
     }
     accept(await send({ action, ...fields }));
-    if (action === 'complete') lastCompleted = fields.id;
     if (action === 'setup') wizard = undefined;
     if (action === 'save' || action === 'defaults') settingsOpen = false;
     if (action === 'start' || action === 'finish') editing = false;
@@ -282,7 +280,7 @@ function coursePanel() {
       <button class="secondary" data-action="settings" data-adjust-plan>调整计划</button>
     </div>
     <canvas id="course" role="img" aria-label="像素小跑者的任务路线"></canvas>
-    <div class="course-info"><span data-count></span><span data-goal></span></div>
+    <div class="course-info"><span data-count></span>${state.plan.format === 2 ? '' : '<span data-goal></span>'}</div>
   </section>`;
 }
 
@@ -293,7 +291,6 @@ function sortableRow(enabled) {
 function taskCard(task, { editable = false, movable = false, current = false, complete = false, latest = false } = {}) {
   const locked = fixedTask(task);
   const caption = complete ? `用时 ${duration(task.elapsedMs)}` :
-    task.id === BATH && locked ? '完成后解锁游戏' :
     current ? '现在做这项' : task.autoFor ? '自动安排' : kinds[task.kind];
   return `<li class="task-card task-row ${task.kind}${complete ? ' is-complete' : ''}${latest ? ' just-completed' : ''}${current ? ' is-current' : ''}" data-row="${task.id}" ${sortableRow(movable)}>
     <div class="task-name"><strong>${complete ? '<span aria-hidden="true">✓ </span>' : ''}${safe(task.name)}</strong><small>${caption}</small></div>
@@ -324,7 +321,6 @@ function editor() {
   <section class="panel tasks-panel">
     <div class="section-head"><h2>今晚的顺序</h2><span>按住卡片，上下拖动</span></div>
     <ol class="task-list" id="edit-tasks">${editTasks()}</ol>
-    ${gameRow()}
     <div class="picker">
       ${presets.map(([name], index) => `<button class="chip" data-action="add" data-index="${index}">＋ ${name}</button>`).join('')}
       ${state.plan.format === 2 ? '' : '<button class="chip" data-action="add-legacy-routine" data-name="吃饭">＋ 吃饭</button><button class="chip" data-action="add-legacy-routine" data-name="洗漱">＋ 洗漱</button>'}
@@ -338,18 +334,6 @@ function editor() {
     </form>
     <button class="secondary retry" data-action="retry" hidden>重试保存</button>
   </section>`;
-}
-
-function completedMessage(task) {
-  if (isBreak(task)) return task.kind === 'eye' ? '眼睛放松已结束' : '休息已结束';
-  const difference = task.minutes - minutes(task.elapsedMs);
-  if (difference > 0) return `${safe(task.name)}省了 ${difference} 分钟`;
-  if (difference < 0) return `${safe(task.name)}多用了 ${-difference} 分钟`;
-  return `${safe(task.name)}按时完成`;
-}
-
-function gameRow() {
-  return `<div class="game-row"><strong>游戏</strong><span>${state.plan.format === 2 ? '洗漱后解锁' : '任务完成后解锁'}</span></div>`;
 }
 
 function rewardDialog(flag) {
@@ -378,48 +362,45 @@ function live() {
   const plan = state.plan;
   const tasks = remainingTasks(plan);
   const completed = plan.tasks.filter(task => task.finishedAt !== null);
-  const previous = completed.find(task => task.id === lastCompleted) ?? completed.at(-1);
-  const [current, next] = tasks;
+  const [current] = tasks;
   const done = plan.phase === 'done';
   const locked = plan.flag || done || !current;
   const awaitingReward = plan.flag?.tier === 'top' && !plan.flag.choice;
   const ticket = rewardTicket(plan.flag);
-  const wash = plan.flag ? `<details class="plan-comparison"><summary>查看洗漱进度</summary>
-    <p>目标 ${time.format(plan.flag.targetAt)} · 实际完成 ${time.format(plan.flag.at)}</p></details>` : '';
   let hero;
   if (done) {
     hero = `<div class="pixel-star" aria-hidden="true"></div>
       <h2 tabindex="-1" data-finish-heading>今天完成啦！</h2><p class="celebration-message">所有任务都做完了，辛苦了！明天见！</p>
-      ${ticket}${wash}`;
+      ${ticket}`;
   } else if (current) {
-    hero = `<p class="eyebrow">现在做这项</p><h2>${safe(current.name)}</h2>
+    hero = `<h2>${safe(current.name)}</h2>
       <p class="elapsed" data-elapsed></p><button class="primary big" data-action="complete" data-id="${current.id}">做完了 ✓</button>
-      ${next ? `<p class="next">下一项 ${safe(next.name)} · ${next.minutes} 分钟</p>` : ''}
-      ${isBreak(current) ? '' : '<details class="plan-comparison"><summary>查看原计划</summary><p data-comparison-times></p></details>'}`;
+      ${isBreak(current) || isWashTask(current) ? '' : '<details class="plan-comparison"><summary>查看原计划</summary><p data-comparison-times></p></details>'}`;
   } else if (awaitingReward) {
-    hero = `<h2>登上旗杆顶端！</h2>${wash}`;
+    hero = '<h2>登上旗杆顶端！</h2>';
   } else {
     hero = `<h2 tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : '去玩游戏吧！'}</h2>${ticket}
-      <div class="form-actions" data-game-invitation><button class="primary big" data-action="gameStart">开始游戏</button></div>${wash}`;
+      <div class="form-actions" data-game-invitation><button class="primary big" data-action="gameStart">开始游戏</button></div>`;
   }
   const allowRest = !done && current && !lockedBath(current) && !['eye', 'rest'].includes(current.kind);
   const movable = tasks.slice(1).filter(task => !lockedBath(task)).length > 1;
   const heroPanel = `<section class="hero panel${done ? ' celebration' : ''}" aria-label="当前安排">${hero}</section>`;
+  const completedList = `<ol class="task-list">${completed.map(task => taskCard(task, {
+    complete: true, latest: recentEffect()?.id === task.id
+  })).join('')}</ol>`;
   return `${header(`
     ${locked ? '' : '<button class="secondary" data-action="edit">编辑任务</button><button class="secondary" data-action="settings">设置</button>'}`)}
   ${done ? heroPanel : ''}
   ${coursePanel()}
   ${done ? '' : heroPanel}
-  ${previous ? `<p class="feedback">✓ ${completedMessage(previous)}</p>` : ''}
   ${allowRest ? '<button class="secondary rest-button" data-action="rest">先休息 · 5 分钟</button>' : ''}
   ${tasks.length > 1 ? `<section class="panel tasks-panel">
     <div class="section-head"><h2>接下来</h2>${movable ? `<button class="text-button" data-action="queue">${reordering ? '完成调整' : '调整顺序'}</button>` : ''}</div>
     <ol class="task-list">${tasks.slice(1).map(task => taskCard(task, { movable: reordering && !lockedBath(task) })).join('')}</ol>
-    ${gameRow()}
   </section>` : ''}
-  ${completed.length ? `<section class="panel tasks-panel completed"><h2>已完成 · ${completed.length} 项</h2>
-    <ol class="task-list">${completed.map(task => taskCard(task, { complete: true, latest: recentEffect()?.id === task.id })).join('')}</ol>
-  </section>` : ''}
+  ${completed.length ? (done
+    ? `<details class="panel tasks-panel completed"><summary>查看已完成的 ${completed.length} 项任务</summary>${completedList}</details>`
+    : `<section class="panel tasks-panel completed"><h2>已完成 · ${completed.length} 项</h2>${completedList}</section>`) : ''}
   ${rewardDialog(plan.flag)}`;
 }
 
@@ -488,8 +469,7 @@ function updateClock() {
     (draft && editView() ? plan.tasks.filter(task => task.finishedAt !== null).length : 0);
   const total = view.plan.tasks.length + (draft && editView() ? plan.tasks.filter(task => task.finishedAt !== null).length : 0);
   set('[data-count]', `${doneCount} / ${total} 项`);
-  const target = view.deadlineAt - view.plan.gameLimit * MINUTE;
-  set('[data-goal]', view.plan.format === 2 ? `洗漱目标 ${time.format(target)}` : `截止 ${view.plan.deadline}`);
+  set('[data-goal]', `截止 ${view.plan.deadline}`);
   const [current] = remainingTasks(plan);
   if (current) set('[data-elapsed]', `已用 ${duration(actualMs(current, now))} · 预计 ${current.minutes} 分钟`);
   const invitation = app.querySelector('[data-game-invitation]');

@@ -55,6 +55,7 @@ main { margin-top: 3vh; }
 .course-info { display: flex; flex-wrap: wrap; justify-content: space-between; color: var(--muted); }
 .course-info span { margin-right: .5em; }
 .tasks { display: grid; grid-template-columns: 1.5fr 1fr; gap: 2vw; margin-top: 3vh; }
+.tasks.single-task { grid-template-columns: 1fr; }
 .current {
   display: flex;
   flex-direction: column;

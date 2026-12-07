@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { MINUTE, HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
+import { HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -8,6 +8,7 @@ const phase = byId('phase');
 const current = byId('current');
 const detail = byId('detail');
 const next = byId('next');
+const nextPanel = byId('next-panel');
 const count = byId('count');
 const day = byId('day');
 const clock = byId('clock');
@@ -77,7 +78,7 @@ function render() {
   const following = remaining[1];
   let label = '今晚安排';
   let title = '今晚还没排计划';
-  let nextTask = '—';
+  let nextTask;
   timedTask = undefined;
 
   if (plan.phase === 'done') {
@@ -85,21 +86,24 @@ function render() {
   } else if (plan.phase === 'active' && first) {
     label = '当前任务';
     title = first.name;
-    nextTask = following ? following.name + ' · ' + following.minutes + ' 分钟' : '最后一项进行中';
+    nextTask = following;
     timedTask = first;
   } else if (plan.phase === 'active') {
     title = plan.flag && plan.flag.tier === 'top' && !plan.flag.choice ? '旗杆登顶！去领奖吧！' : '去玩游戏吧！';
   } else if (plan.phase === 'draft') {
     title = '准备开始';
-    if (first) nextTask = first.name + ' · ' + first.minutes + ' 分钟';
+    nextTask = first;
   }
 
   write(phase, label);
   write(current, title);
-  write(next, nextTask);
+  nextPanel.hidden = !nextTask;
+  nextPanel.parentElement.classList.toggle('single-task', !nextTask);
+  if (nextTask) write(next, nextTask.name + ' · ' + nextTask.minutes + ' 分钟');
   write(count, completed + ' / ' + total + ' 项');
   coursePanel.hidden = plan.phase === 'new';
-  write(goal, plan.format === 2 ? '洗漱目标 ' + time.format(snapshot.deadlineAt - plan.gameLimit * MINUTE) : '截止 ' + plan.deadline);
+  goal.hidden = plan.format === 2;
+  if (!goal.hidden) write(goal, '截止 ' + plan.deadline);
   day.dateTime = snapshot.day;
   const parts = snapshot.day.split('-');
   const weekday = '日一二三四五六'[new Date(snapshot.day + 'T12:00:00Z').getUTCDay()];
