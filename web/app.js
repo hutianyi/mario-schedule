@@ -1,4 +1,4 @@
-import { MINUTE, HIT_DURATION, DINNER, BATH, actualMs, buildPlan, forecast, isBreak, newCompletion, paceLabel, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
+import { MINUTE, HIT_DURATION, DINNER, BATH, actualMs, buildPlan, forecast, gameGoalNotice, isBreak, newCompletion, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
 import { drawCourse } from './course.js';
 
 const presets = [
@@ -280,9 +280,8 @@ function coursePanel() {
       </div>
       <button class="secondary" data-action="settings" data-adjust-plan>调整计划</button>
     </div>
-    <p class="pace" data-pace>还未开始</p>
     <canvas id="course" role="img" aria-label="像素小跑者的任务路线"></canvas>
-    <div class="course-info"><span data-count></span><span data-goal></span><span data-game-info></span></div>
+    <div class="course-info"><span data-count></span><span data-goal></span></div>
   </section>`;
 }
 
@@ -395,12 +394,14 @@ function live() {
   } else if (current) {
     hero = `<p class="eyebrow">现在做这项</p><h2>${safe(current.name)}</h2>
       <p class="elapsed" data-elapsed></p><button class="primary big" data-action="complete" data-id="${current.id}">做完了 ✓</button>
-      ${next ? `<p class="next">下一项 ${safe(next.name)} · ${next.minutes} 分钟</p>` : ''}`;
+      ${next ? `<p class="next">下一项 ${safe(next.name)} · ${next.minutes} 分钟</p>` : ''}
+      ${isBreak(current) ? '' : '<details class="plan-comparison"><summary>查看原计划</summary><p data-comparison-times></p></details>'}`;
   } else if (playing) {
     hero = '<p class="eyebrow">正在玩游戏</p><h2 data-countdown></h2><button class="primary" data-action="gameStop">结束游戏</button>';
   } else {
-    const used = plan.gameUsedMs ? `<p class="elapsed">今晚已玩 ${duration(plan.gameUsedMs)}</p>` : '';
-    hero = `<h2>${flagTitle ?? '今晚的任务完成啦！'}</h2>${used}
+    const wash = plan.flag ? `<details class="plan-comparison"><summary>查看洗漱进度</summary>
+      <p>目标 ${time.format(plan.flag.targetAt)} · 实际完成 ${time.format(plan.flag.at)}</p></details>` : '';
+    hero = `<h2>${flagTitle ?? '今晚的任务完成啦！'}</h2>${wash}
       ${awaitingReward ? '' : '<div class="form-actions"><button class="primary" data-action="gameStart">开始游戏</button><button class="secondary" data-action="finish">结束今晚</button></div>'}`;
   }
   const allowRest = !done && !playing && !plan.flag && (!current || (!lockedBath(current) && !['eye', 'rest'].includes(current.kind)));
@@ -447,45 +448,19 @@ function render() {
   openRewardDialog();
 }
 
-function updateScheduleAlert(plan, result, pace) {
+function updateScheduleAlert(plan, result) {
   const banner = app.querySelector('[data-schedule-alert]');
   if (!banner) return;
+  const notice = gameGoalNotice(plan, result);
+  banner.hidden = !notice;
+  if (!notice) return;
+
   const planning = plan.phase === 'draft';
-  const working = plan.phase === 'active' && !plan.flag && remainingTasks(plan).length > 0;
   const conflict = result.short > 0 || result.gameGap > 0;
   if (planning && conflict) draftConflictDay = state.day;
-  let tone = '';
-  let title = '';
-  let detail = '';
-  if (planning && conflict) {
-    tone = 'conflict';
-    title = '今晚的时间有冲突';
-    if (result.short > 0) {
-      detail = `游戏时间减到 0，任务还是排不下，至少需要再腾出 ${duration(result.short)}。`;
-    } else {
-      detail = `计划玩 ${plan.gameLimit} 分钟，预计只能玩 ${duration(result.game)}，还差 ${duration(result.gameGap)}。`;
-    }
-  } else if (planning && draftConflictDay === state.day) {
-    tone = 'resolved';
-    title = '时间安排好了';
-    detail = plan.gameLimit > 0 ? `按现在的安排，可以玩满 ${plan.gameLimit} 分钟。` : '今晚的任务都能排进结束时间。';
-  } else if (working && result.short > 0) {
-    tone = 'conflict';
-    title = '剩余任务预计会超时';
-    detail = `游戏时间已减到 0，按现在的进度还差 ${duration(result.short)}。`;
-  } else if (working && result.gameGap > 0) {
-    tone = 'reduced';
-    title = '预计游戏时间缩短';
-    detail = `按现在的进度，预计还能玩 ${duration(result.game)}。`;
-  }
-  if (working && tone && (pace.tone === 'ahead' || (pace.tone === 'behind' && !pace.deadline) || pace.tone === 'rest')) {
-    detail += ` ${paceLabel(pace)}。`;
-  }
-  banner.hidden = !tone;
-  banner.dataset.tone = tone;
-  app.querySelector('[data-pace]').hidden = Boolean(tone);
-  banner.querySelector('[data-adjust-plan]').hidden = !planning || tone !== 'conflict';
-  for (const [selector, text] of [['[data-alert-title]', title], ['[data-alert-detail]', detail]]) {
+  banner.dataset.tone = planning && !conflict && draftConflictDay === state.day ? 'resolved' : notice.tone;
+  banner.querySelector('[data-adjust-plan]').hidden = !planning || !conflict;
+  for (const [selector, text] of [['[data-alert-title]', notice.title], ['[data-alert-detail]', notice.detail ?? '']]) {
     const element = banner.querySelector(selector);
     if (element.textContent !== text) element.textContent = text;
   }
@@ -496,29 +471,19 @@ function updateClock() {
   const view = editView() ? editSnapshot() : state;
   const now = currentTime();
   const result = forecast(view, now);
-  const progress = runnerPace(state, now, view === state ? result : undefined);
   const set = (selector, value) => {
     const element = app.querySelector(selector);
     if (element) element.textContent = value;
   };
   set('[data-now]', time.format(now));
   const plan = state.plan;
-  updateScheduleAlert(view.plan, result, progress);
-  const pace = app.querySelector('[data-pace]');
-  if (pace) {
-    let tone = progress.tone;
-    let message = paceLabel(progress);
-    if (plan.flag) {
-      const delta = plan.flag.targetAt - plan.flag.at;
-      tone = delta > 2 * MINUTE ? 'ahead' : delta < -2 * MINUTE ? 'behind' : 'on-time';
-      const label = tone === 'ahead' ? `提前 ${duration(delta)}` : tone === 'behind' ? `落后 ${duration(-delta)}` : '准时';
-      message = `洗漱完成时 · ${label}`;
-    } else if (tone === 'idle') {
-      tone = 'waiting';
-      message = plan.phase === 'draft' ? '还未开始' : '任务已完成';
-    }
-    pace.dataset.tone = tone;
-    if (pace.textContent !== message) pace.textContent = message;
+  updateScheduleAlert(view.plan, result);
+  if (app.querySelector('[data-comparison-times]')) {
+    const { target, estimatedFinish } = runnerPace(state, now, result);
+    const difference = estimatedFinish - target;
+    const change = Math.abs(difference) < MINUTE ? '' :
+      ` · ${difference > 0 ? '比原计划晚约' : '比原计划早约'} ${duration(Math.abs(difference))}`;
+    set('[data-comparison-times]', `原定 ${time.format(target)} 完成 · 预计 ${time.format(estimatedFinish)} 完成${change}`);
   }
   const doneCount = view.plan.tasks.filter(task => task.finishedAt !== null).length +
     (draft && editView() ? plan.tasks.filter(task => task.finishedAt !== null).length : 0);
@@ -526,8 +491,6 @@ function updateClock() {
   set('[data-count]', `${doneCount} / ${total} 项`);
   const target = view.deadlineAt - view.plan.gameLimit * MINUTE;
   set('[data-goal]', view.plan.format === 2 ? `洗漱目标 ${time.format(target)}` : `截止 ${view.plan.deadline}`);
-  set('[data-game-info]', plan.phase === 'done' ? `已玩 ${duration(plan.gameUsedMs)}` :
-    `游戏约 ${minutes(result.game)} 分钟${minutes(result.free) ? ` · 自由 ${minutes(result.free)} 分钟` : ''}`);
   const [current] = remainingTasks(plan);
   if (current) set('[data-elapsed]', `已用 ${duration(actualMs(current, now))} · 预计 ${current.minutes} 分钟`);
   const startGame = app.querySelector('[data-action="gameStart"]');

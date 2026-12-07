@@ -27,6 +27,8 @@ const runnerHeight = runner.length + boots[0].length;
 const star = ['....X....', '....X....', '...XXX...', 'XXXXXXXXX', '.XXXXXXX.',
   '..XXXXX..', '..XXXXX..', '.XXX.XXX.', '.X.....X.'];
 const sparkle = ['..X..', '..X..', 'XXXXX', '..X..', '..X..'];
+const sweatDrop = ['..D..', '.DWD.', '.DWW.', 'DWBCD', 'DBBCD', '.DDD.'];
+const sweatColors = { D: '#275178', B: '#66d6f5', C: '#a8efff', W: '#effdff' };
 const colors = {
   I: '#252139', O: '#e77535', H: '#ffb451', S: '#ffd09e', K: '#694450',
   A: '#cd795e', W: '#fff3ce', T: '#378c87', B: '#614258'
@@ -43,6 +45,25 @@ function pixels(ctx, matrix, x, y, palette) {
   matrix.forEach((line, row) => [...line].forEach((pixel, col) => {
     if (palette[pixel]) fill(ctx, palette[pixel], x + col, y + row, 1, 1);
   }));
+}
+
+function drawSweat(ctx, x, y, frame) {
+  if (reducedMotion.matches) {
+    pixels(ctx, sweatDrop, x + 8, y - 3, sweatColors);
+    pixels(ctx, sweatDrop, x - 12, y + 3, sweatColors);
+    return;
+  }
+
+  // Alternate sides so each drop leaves the head before falling past the shoulder.
+  const cycle = 900;
+  for (let index = 0; index < 4; index++) {
+    const fall = ((frame + index * cycle / 4) % cycle) / cycle;
+    const front = index % 2 === 0;
+    if (fall < .88) {
+      const dropX = front ? x + 6 + 7 * fall : Math.max(0, x - 10 - 6 * fall);
+      pixels(ctx, sweatDrop, dropX, y - 1 + 15 * fall * fall, sweatColors);
+    }
+  }
 }
 
 function landscape(ctx, width, height) {
@@ -167,10 +188,7 @@ export function drawCourse(canvas, plan, now, effect, frame, pace) {
   if (jumping) {
     pixels(ctx, ['.II.', 'IWWI', '.OWI', '..OI'], x + 5, y + 6, palette);
   }
-  if (behind) {
-    fill(ctx, '#adf3fa', x + 7, y - 3, 1, 2);
-    fill(ctx, '#adf3fa', x + 9, y - 1, 1, 2);
-  }
+  if (behind) drawSweat(ctx, x, y, frame);
   if (pace.tone === 'ahead' || pace.starAge != null) {
     pixels(ctx, sparkle, x + 7, y - 5, { X: '#fff2a0' });
     if (flashing) pixels(ctx, sparkle, x - 13, y + 3, { X: '#b4ffe7' });

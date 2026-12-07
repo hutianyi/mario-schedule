@@ -49,11 +49,11 @@ main { margin-top: 3vh; }
 .course { padding: 0; }
 .pace, .course-info { padding: .55em .8em; font-size: clamp(1rem, 2vw, 1.45rem); }
 .pace { color: var(--teal); font-weight: 750; }
-.pace[data-tone="warning"] { color: #ffba9e; }
+.pace[data-tone="reduced"] { color: #ffe2a0; }
+.pace[data-tone="conflict"] { color: #ffbcc9; }
 #course { display: block; width: 100%; height: clamp(112px, 28vh, 220px); image-rendering: pixelated; background: #5893d1; }
 .course-info { display: flex; flex-wrap: wrap; justify-content: space-between; color: var(--muted); }
 .course-info span { margin-right: .5em; }
-#game-info { color: var(--yellow); }
 .tasks { display: grid; grid-template-columns: 1.5fr 1fr; gap: 2vw; margin-top: 3vh; }
 .current {
   display: flex;

@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { MINUTE, HIT_DURATION, forecast, newCompletion, paceLabel, runnerPace } from './schedule.js';
+import { MINUTE, HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -15,7 +15,6 @@ const course = byId('course');
 const coursePanel = byId('course-panel');
 const pace = byId('pace');
 const goal = byId('goal');
-const gameInfo = byId('game-info');
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Shanghai' });
 
 let snapshot;
@@ -54,20 +53,12 @@ function updateClock() {
   }
   if (coursePanel.hidden) return;
   const plan = snapshot.plan;
-  const result = forecast(snapshot, now);
-  const progress = runnerPace(snapshot, now, result);
-  const minutes = value => Math.round(value / MINUTE);
-  const timing = plan.phase === 'draft' || timedTask;
-  pace.hidden = !timing;
-  pace.dataset.tone = result.short > 0 || result.gameGap > 0 || progress.tone === 'behind' ? 'warning' : 'ready';
-  if (timing) {
-    const label = plan.phase === 'draft' ? '还未开始' : paceLabel(progress);
-    const warning = result.short > 0 ? '今晚预计超时 ' + Math.ceil(result.short / MINUTE) + ' 分钟' :
-      result.gameGap > 0 ? '预计游戏时间缩短' : '';
-    write(pace, warning && warning !== label ? warning + ' · ' + label : label);
+  const notice = gameGoalNotice(plan, forecast(snapshot, now));
+  pace.hidden = !notice;
+  if (notice) {
+    pace.dataset.tone = notice.tone;
+    write(pace, notice.detail ? notice.title + ' · ' + notice.detail : notice.title);
   }
-  write(gameInfo, plan.phase === 'done' ? '已玩 ' + minutes(plan.gameUsedMs) + ' 分钟' :
-    '游戏约 ' + minutes(result.game) + ' 分钟' + (minutes(result.free) ? ' · 自由 ' + minutes(result.free) + ' 分钟' : ''));
 }
 
 function animateCourse(frame) {

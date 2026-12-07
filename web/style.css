@@ -76,24 +76,25 @@ input[type="time"] { appearance: none; text-align: start; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); gap: 14px; margin: 14px 0; }
 .settings-grid label, .custom-form label { display: grid; gap: 6px; color: var(--muted); font-size: .88rem; font-weight: 680; }
 .course { padding: 0; }
-.pace { padding: 8px 12px; min-height: 39px; font-weight: 780; }
-.pace[data-tone="ahead"] { color: #a2f7bc; }
-.pace[data-tone="behind"] { color: #ff9baf; }
-.pace[data-tone="waiting"] { color: #c1b5d1; }
 #course { display: block; width: 100%; height: clamp(114px, 23vw, 156px); image-rendering: pixelated; background: #5893d1; }
 .course-info { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; padding: 9px 12px; color: var(--muted); font-size: .86rem; }
 .course-info span:last-child { color: var(--yellow); }
 .schedule-alert {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  gap: 8px 15px; padding: 11px 13px; border-bottom: 2px solid currentColor;
+  gap: 8px 15px; padding: 9px 12px; border-bottom: 1px solid #705a92;
 }
-.schedule-alert strong { display: block; font-size: 1.06rem; }
-.schedule-alert p { color: var(--ink); margin-top: 3px; line-height: 1.45; }
+.schedule-alert strong { font-size: 1.06rem; }
+.schedule-alert p { display: inline; color: var(--ink); line-height: 1.45; }
+.schedule-alert p:not(:empty) { margin-inline-start: .65em; }
+.schedule-alert[data-tone="ready"] { color: var(--teal); }
 .schedule-alert[data-tone="conflict"] { color: #ffbcc9; background: #48233f; }
 .schedule-alert[data-tone="reduced"] { color: #ffe2a0; background: #40324a; }
 .schedule-alert[data-tone="resolved"] { color: #b5f8cb; background: #233b3c; }
 .hero, .tasks-panel { margin-top: 14px; }
 .hero { border-color: #a286d0; }
+.plan-comparison { margin-top: 12px; color: var(--muted); font-size: .86rem; }
+.plan-comparison summary { cursor: pointer; }
+.plan-comparison p { margin-top: 5px; }
 .hero h2 { font-size: clamp(1.45rem, 5.5vw, 2.6rem); overflow-wrap: anywhere; }
 .hero .primary, .hero .form-actions { margin-top: 12px; }
 .hero .form-actions .primary { margin-top: 0; }

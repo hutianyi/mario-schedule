@@ -3,8 +3,8 @@ export const HIT_DURATION = 1250;
 export const STAR_DURATION = 10_000;
 
 const AHEAD = 5 * MINUTE;
-const LATE = 2 * MINUTE;
 const STAR_GAIN = 2 * MINUTE;
+const LOW_FREE_MINUTES = 3;
 
 export function remainingTasks(plan) {
   return plan.tasks.filter(task => task.finishedAt === null);
@@ -37,6 +37,50 @@ export function forecast(state, now) {
     end: base + required + budget,
     balance: available - budget
   };
+}
+
+function timeLeft(ms) {
+  if (ms === 0) return '0 分钟';
+  if (ms < MINUTE) return '不到 1 分钟';
+  return `${Math.floor(ms / MINUTE)} 分钟`;
+}
+
+export function gameGoalNotice(plan, result) {
+  const played = plan.gameUsedMs > 0 ? `已玩 ${timeLeft(plan.gameUsedMs)}` : '';
+  if (plan.phase === 'done') return { tone: 'ready', title: played || '今晚没有玩游戏' };
+  if (plan.gameStartedAt != null) return null;
+
+  const goal = result.game + result.gameGap;
+  const goalLabel = `${played ? '剩余目标' : '目标'} ${timeLeft(goal)}`;
+  const free = result.free > 0 ? `还有 ${timeLeft(result.free)}自由时间` : '自由时间刚好用完';
+  const tasksLeft = remainingTasks(plan).length > 0;
+  if (tasksLeft && result.short > 0) {
+    const short = `剩余任务预计超出截止时间 ${Math.ceil(result.short / MINUTE)} 分钟`;
+    return goal > 0 ? { tone: 'conflict', title: '预计没有游戏时间', detail: `${goalLabel} · ${short}` } :
+      { tone: 'conflict', title: short, detail: played };
+  }
+  if (goal === 0) {
+    return { tone: 'ready', title: played || '今晚没有安排游戏', detail: result.free > 0 ? free : '任务刚好排到截止时间' };
+  }
+  if (result.game === 0) {
+    const reason = tasksLeft ? '任务刚好排到截止时间' : '已到今晚截止时间';
+    return { tone: 'conflict', title: tasksLeft ? '预计没有游戏时间' : '今晚游戏时间已到', detail: `${goalLabel} · ${reason}` };
+  }
+
+  const beforeGame = plan.phase === 'draft' || tasksLeft;
+  const awaitingReward = plan.flag?.tier === 'top' && !plan.flag.choice;
+  const available = beforeGame || awaitingReward ? '预计能玩' : '现在可玩';
+  if (result.gameGap > 0) {
+    const detail = played ? `${played} · ${goalLabel}` : goalLabel;
+    if (result.gameGap < MINUTE && goal >= MINUTE && result.game >= MINUTE) {
+      return { tone: 'reduced', title: `${available}接近 ${timeLeft(goal)}`, detail: '离游戏目标还差不到 1 分钟' };
+    }
+    return { tone: 'reduced', title: `${available} ${timeLeft(result.game)}`, detail };
+  }
+  const title = beforeGame ? `预计能玩满 ${timeLeft(goal)}` : `${available} ${timeLeft(result.game)}`;
+  const detail = awaitingReward ? '先选旗杆奖励，再开始游戏' : played ? `${played} · ${free}` : free;
+  const tone = Math.floor(result.free / MINUTE) <= LOW_FREE_MINUTES ? 'reduced' : 'ready';
+  return { tone, title, detail };
 }
 
 export function withEyeBreaks(tasks, suppressed, newEye) {
@@ -123,29 +167,18 @@ export function runnerPace(state, now, result = forecast(state, now)) {
   }
 
   const resting = current && isBreak(current);
-  if (current && !resting && result.short > LATE) return { tone: 'behind', delta: -result.short, deadline: true };
-
   if (current && plan.format === 2 && current.id === BATH) target = deadlineAt - plan.gameLimit * MINUTE;
-  const delta = current && !resting ? target - now - remainingMs(current, now) : latestDelta;
+  const estimatedFinish = current && !resting ? now + remainingMs(current, now) : null;
+  const delta = estimatedFinish != null ? target - estimatedFinish : latestDelta;
   let tone = 'idle';
   if (resting) tone = 'rest';
-  else if (current && delta < -LATE) tone = 'behind';
+  else if (current && result.gameGap > 0) tone = 'behind';
   else if (current && delta >= AHEAD && finishedWork) tone = 'ahead';
   else if (current) tone = 'on-time';
   const age = star ? now - star.finishedAt : Infinity;
   // All screens use the completion time, including screens that learned about it on their next poll.
   const starAge = tone !== 'behind' && age >= 0 && age < STAR_DURATION ? age : null;
-  return { tone, delta, starAge, starId: starAge == null ? null : star.id };
-}
-
-export function paceLabel(pace) {
-  if (pace.tone === 'ahead') return `领先 ${Math.floor(pace.delta / MINUTE)} 分钟`;
-  if (pace.tone === 'behind') {
-    const minutes = Math.ceil(-pace.delta / MINUTE);
-    return pace.deadline ? `今晚预计超时 ${minutes} 分钟` : `比计划晚约 ${minutes} 分钟`;
-  }
-  if (pace.tone === 'rest') return '休息中';
-  return '按计划进行';
+  return { tone, target, estimatedFinish, starAge, starId: starAge == null ? null : star.id };
 }
 
 export function newCompletion(previous, next, frame) {
