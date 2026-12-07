@@ -129,11 +129,6 @@ def assign_targets(plan, day):
             task['plannedFinishAt'] = cursor
 
 
-def game_bonus(plan):
-    flag = plan.get('flag') or {}
-    return flag.get('amount', 5) if flag.get('choice') == 'game' else 0
-
-
 def flag_target(plan, day):
     return timestamp(day, plan['deadline']) - plan['gameLimit'] * MINUTE
 
@@ -158,9 +153,18 @@ def start_next(plan, now):
         remaining[0]['startedAt'] = now
 
 
-def game_available(plan, day, now):
-    return max(0, min((plan['gameLimit'] + game_bonus(plan)) * MINUTE - plan['gameUsedMs'],
-                      timestamp(day, plan['deadline']) - now))
+def awaiting_reward(plan):
+    flag = plan.get('flag') or {}
+    return flag.get('tier') == 'top' and not flag.get('choice')
+
+
+def can_start_game(plan, day, now):
+    return plan['gameLimit'] * MINUTE > plan['gameUsedMs'] and now < timestamp(day, plan['deadline'])
+
+
+def should_close_day(plan, day, now):
+    return (plan['phase'] == 'active' and not pending(plan) and not awaiting_reward(plan) and
+            (plan['gameStartedAt'] is not None or not can_start_game(plan, day, now)))
 
 
 def finish_game(plan, now):
@@ -199,9 +203,11 @@ class Store:
 
     def snapshot(self, day, now):
         plan = self.data['plans'].get(day) or new_plan(self.data['defaults'])
-        if plan['gameEndsAt'] is not None and now >= plan['gameEndsAt']:
+        if should_close_day(plan, day, now):
             plan = plan.copy()
-            finish_game(plan, now)
+            if plan['gameStartedAt'] is not None:
+                finish_game(plan, now)
+            plan['phase'] = 'done'
             self.commit(plan, day)
         return dict(day=day, now=now, revision=self.data['revision'], defaults=self.data['defaults'],
                     startAt=timestamp(day, plan['start']), deadlineAt=timestamp(day, plan['deadline']),
@@ -310,24 +316,18 @@ class Store:
                      choice in ('game', 'money'), '奖励已选定或今天没有可选奖励。')
             flag.update(choice=choice, amount=REWARD_AMOUNTS[choice], chosenAt=now)
         elif action == 'gameStart':
-            available = game_available(plan, day, now)
-            flag = plan.get('flag')
-            validate(not flag or flag['tier'] != 'top' or flag['choice'], '先选一份奖励。')
-            validate(phase == 'active' and not remaining and plan['gameStartedAt'] is None and available > 0,
+            validate(not awaiting_reward(plan), '先选一份奖励。')
+            validate(phase == 'active' and not remaining and can_start_game(plan, day, now),
                      '现在没有可开始的游戏时间。')
-            plan.update(gameStartedAt=now, gameEndsAt=now + available)
-        elif action == 'gameStop':
-            validate(plan['gameStartedAt'] is not None, '游戏计时已经结束。')
-            finish_game(plan, now)
+            plan['phase'] = 'done'
         elif action == 'finish':
             validate(phase == 'active' and not remaining, '请先完成剩下的安排。')
-            flag = plan.get('flag')
-            validate(not flag or flag['tier'] != 'top' or flag['choice'], '先选一份奖励。')
-            if plan['gameStartedAt'] is not None:
-                finish_game(plan, now)
+            validate(not awaiting_reward(plan), '先选一份奖励。')
             plan['phase'] = 'done'
         else:
             raise InputError('未识别的操作。')
+        if should_close_day(plan, day, now):
+            plan['phase'] = 'done'
         self.commit(plan, day, defaults)
 
 

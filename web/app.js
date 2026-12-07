@@ -35,7 +35,6 @@ let sorting;
 let customOpen = false;
 let wizard;
 let settingsOpen = false;
-let ticketOpen = false;
 let effect;
 let resumed = false;
 let lastPaint = 0;
@@ -194,12 +193,14 @@ async function perform(action, fields = {}) {
     accept(await send({ action, ...fields }));
     if (action === 'complete') lastCompleted = fields.id;
     if (action === 'setup') wizard = undefined;
-    if (action === 'reward') ticketOpen = true;
     if (action === 'save' || action === 'defaults') settingsOpen = false;
     if (action === 'start' || action === 'finish') editing = false;
     draft = undefined;
     announce('');
     render();
+    if (action === 'gameStart' || action === 'reward' || (action === 'complete' && state.plan.phase === 'done')) {
+      app.querySelector('[data-finish-heading]')?.focus();
+    }
     return true;
   } catch (error) {
     if (error.latest) {
@@ -352,29 +353,25 @@ function gameRow() {
 }
 
 function rewardDialog(flag) {
-  if (!flag || flag.tier !== 'top') return '';
-  if (!flag.choice) {
-    const amounts = state.rewardAmounts;
-    return `<dialog class="reward-dialog panel" id="reward-dialog" aria-labelledby="reward-title">
+  if (flag?.tier !== 'top' || flag.choice) return '';
+  const amounts = state.rewardAmounts;
+  return `<dialog class="reward-dialog panel" id="reward-dialog" aria-labelledby="reward-title">
       <div class="pixel-star" aria-hidden="true"></div>
       <h2 id="reward-title">旗杆登顶！</h2><p>挑一份你喜欢的奖励</p>
       <div class="reward-options">
-        <button class="reward-option game-option" data-action="reward" data-choice="game"><strong>+${amounts.game} 分钟</strong><span>游戏时间</span></button>
+        <button class="reward-option game-option" data-action="reward" data-choice="game"><strong>+${amounts.game} 分钟</strong><span>游戏积分奖励</span></button>
         <button class="reward-option money-option" data-action="reward" data-choice="money"><strong>+${amounts.money} 元</strong><span>零花钱</span></button>
       </div>
       <p class="field-error" data-reward-error role="alert" hidden></p>
     </dialog>`;
-  }
-  if (!ticketOpen) return '';
-  const title = flag.choice === 'game' ? `游戏时间 +${flag.amount ?? 5} 分钟` :
+}
+
+function rewardTicket(flag) {
+  if (!flag?.choice) return '';
+  const title = flag.choice === 'game' ? `游戏积分奖励 +${flag.amount ?? 5} 分钟` :
     `零花钱 +${flag.amount ?? 3} 元`;
-  return `<dialog class="reward-dialog panel" id="reward-dialog" aria-labelledby="reward-title">
-    <div class="pixel-star" aria-hidden="true"></div>
-    <h2 id="reward-title">奖励到手！</h2>
-    <div class="reward-ticket"><p>${dateLabel()}</p><strong>${title}</strong></div>
-    <p>把这一页给爸爸妈妈看，就可以找他们兑换奖励。</p>
-    <button class="primary" data-action="close-ticket">回到今晚</button>
-  </dialog>`;
+  return `<div class="reward-ticket"><p>${dateLabel()} · 兑换凭证</p><strong>${title}</strong>
+    <p>给爸爸妈妈看，就可以兑换奖励。</p></div>`;
 }
 
 function live() {
@@ -383,34 +380,36 @@ function live() {
   const completed = plan.tasks.filter(task => task.finishedAt !== null);
   const previous = completed.find(task => task.id === lastCompleted) ?? completed.at(-1);
   const [current, next] = tasks;
-  const playing = plan.gameStartedAt !== null;
   const done = plan.phase === 'done';
-  const locked = plan.flag || done || playing;
+  const locked = plan.flag || done || !current;
   const awaitingReward = plan.flag?.tier === 'top' && !plan.flag.choice;
-  const flagTitle = { top: '登上旗杆顶端！', middle: '到达旗杆！', low: '完成今晚的任务！' }[plan.flag?.tier];
+  const ticket = rewardTicket(plan.flag);
+  const wash = plan.flag ? `<details class="plan-comparison"><summary>查看洗漱进度</summary>
+    <p>目标 ${time.format(plan.flag.targetAt)} · 实际完成 ${time.format(plan.flag.at)}</p></details>` : '';
   let hero;
   if (done) {
-    hero = '<h2>今晚结束啦</h2>';
+    hero = `<div class="pixel-star" aria-hidden="true"></div>
+      <h2 tabindex="-1" data-finish-heading>今天完成啦！</h2><p class="celebration-message">所有任务都做完了，辛苦了！明天见！</p>
+      ${ticket}${wash}`;
   } else if (current) {
     hero = `<p class="eyebrow">现在做这项</p><h2>${safe(current.name)}</h2>
       <p class="elapsed" data-elapsed></p><button class="primary big" data-action="complete" data-id="${current.id}">做完了 ✓</button>
       ${next ? `<p class="next">下一项 ${safe(next.name)} · ${next.minutes} 分钟</p>` : ''}
       ${isBreak(current) ? '' : '<details class="plan-comparison"><summary>查看原计划</summary><p data-comparison-times></p></details>'}`;
-  } else if (playing) {
-    hero = '<p class="eyebrow">正在玩游戏</p><h2 data-countdown></h2><button class="primary" data-action="gameStop">结束游戏</button>';
+  } else if (awaitingReward) {
+    hero = `<h2>登上旗杆顶端！</h2>${wash}`;
   } else {
-    const wash = plan.flag ? `<details class="plan-comparison"><summary>查看洗漱进度</summary>
-      <p>目标 ${time.format(plan.flag.targetAt)} · 实际完成 ${time.format(plan.flag.at)}</p></details>` : '';
-    hero = `<h2>${flagTitle ?? '今晚的任务完成啦！'}</h2>${wash}
-      ${awaitingReward ? '' : '<div class="form-actions"><button class="primary" data-action="gameStart">开始游戏</button><button class="secondary" data-action="finish">结束今晚</button></div>'}`;
+    hero = `<h2 tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : '去玩游戏吧！'}</h2>${ticket}
+      <div class="form-actions" data-game-invitation><button class="primary big" data-action="gameStart">开始游戏</button></div>${wash}`;
   }
-  const allowRest = !done && !playing && !plan.flag && (!current || (!lockedBath(current) && !['eye', 'rest'].includes(current.kind)));
+  const allowRest = !done && current && !lockedBath(current) && !['eye', 'rest'].includes(current.kind);
   const movable = tasks.slice(1).filter(task => !lockedBath(task)).length > 1;
+  const heroPanel = `<section class="hero panel${done ? ' celebration' : ''}" aria-label="当前安排">${hero}</section>`;
   return `${header(`
-    ${plan.flag?.choice ? '<button class="secondary" data-action="ticket">看奖励</button>' : ''}
     ${locked ? '' : '<button class="secondary" data-action="edit">编辑任务</button><button class="secondary" data-action="settings">设置</button>'}`)}
+  ${done ? heroPanel : ''}
   ${coursePanel()}
-  <section class="hero panel" aria-label="当前安排">${hero}</section>
+  ${done ? '' : heroPanel}
   ${previous ? `<p class="feedback">✓ ${completedMessage(previous)}</p>` : ''}
   ${allowRest ? '<button class="secondary rest-button" data-action="rest">先休息 · 5 分钟</button>' : ''}
   ${tasks.length > 1 ? `<section class="panel tasks-panel">
@@ -431,7 +430,7 @@ function recentEffect() {
 function openRewardDialog() {
   const dialog = document.querySelector('#reward-dialog');
   if (!dialog) return;
-  const delay = state.plan.flag?.choice || matchMedia('(prefers-reduced-motion: reduce)').matches
+  const delay = matchMedia('(prefers-reduced-motion: reduce)').matches
     ? 0 : Math.max(0, HIT_DURATION - (performance.now() - (recentEffect()?.since ?? -2000)));
   setTimeout(() => {
     if (dialog.isConnected && !dialog.open) dialog.showModal();
@@ -493,12 +492,11 @@ function updateClock() {
   set('[data-goal]', view.plan.format === 2 ? `洗漱目标 ${time.format(target)}` : `截止 ${view.plan.deadline}`);
   const [current] = remainingTasks(plan);
   if (current) set('[data-elapsed]', `已用 ${duration(actualMs(current, now))} · 预计 ${current.minutes} 分钟`);
-  const startGame = app.querySelector('[data-action="gameStart"]');
-  if (startGame) startGame.disabled = result.game <= 0;
-  if (plan.gameEndsAt !== null) {
-    const seconds = Math.max(0, Math.ceil((plan.gameEndsAt - now) / 1000));
-    set('[data-countdown]', seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '游戏时间到');
-    if (!seconds) void refresh();
+  const invitation = app.querySelector('[data-game-invitation]');
+  if (invitation && result.game <= 0) {
+    invitation.hidden = true;
+    if (!plan.flag?.choice) set('[data-finish-heading]', '今天的任务都做完啦！');
+    void refresh();
   }
 }
 
@@ -631,9 +629,6 @@ app.addEventListener('click', async event => {
     if (action === 'settings' && !await flush()) return;
     settingsOpen = action === 'settings';
     render();
-  } else if (action === 'ticket' || action === 'close-ticket') {
-    ticketOpen = action === 'ticket';
-    render();
   } else if (action === 'reward') {
     void perform(action, { choice: button.dataset.choice });
   } else if (action === 'edit' || action === 'back') {
@@ -727,10 +722,6 @@ app.addEventListener('submit', async event => {
 app.addEventListener('cancel', event => {
   if (event.target.id !== 'reward-dialog') return;
   event.preventDefault();
-  if (ticketOpen) {
-    ticketOpen = false;
-    render();
-  }
 }, true);
 
 function sortCandidate(event) {

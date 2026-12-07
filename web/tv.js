@@ -23,7 +23,6 @@ let request;
 let retry;
 let online = false;
 let timedTask;
-let gameEndsAt;
 let effect;
 let resumed = false;
 let lastPaint = 0;
@@ -32,8 +31,8 @@ function write(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
-function timer(ms, countingDown) {
-  const seconds = Math.max(0, countingDown ? Math.ceil(ms / 1000) : Math.floor(ms / 1000));
+function timer(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
@@ -48,8 +47,6 @@ function updateClock() {
   if (timedTask) {
     const running = timedTask.startedAt == null ? 0 : Math.max(0, now - timedTask.startedAt);
     write(detail, '已用 ' + timer((timedTask.elapsedMs || 0) + running) + ' · 预计 ' + timedTask.minutes + ' 分钟');
-  } else if (gameEndsAt != null) {
-    write(detail, now < gameEndsAt ? '剩余 ' + timer(gameEndsAt - now, true) : '游戏时间到');
   }
   if (coursePanel.hidden) return;
   const plan = snapshot.plan;
@@ -82,21 +79,16 @@ function render() {
   let title = '今晚还没排计划';
   let nextTask = '—';
   timedTask = undefined;
-  gameEndsAt = undefined;
 
   if (plan.phase === 'done') {
-    title = '今晚已结束';
-  } else if (plan.gameEndsAt != null) {
-    label = '现在';
-    title = '游戏时间';
-    gameEndsAt = plan.gameEndsAt;
+    title = '今天完成啦！';
   } else if (plan.phase === 'active' && first) {
     label = '当前任务';
     title = first.name;
     nextTask = following ? following.name + ' · ' + following.minutes + ' 分钟' : '最后一项进行中';
     timedTask = first;
   } else if (plan.phase === 'active') {
-    title = '今晚的任务全部完成';
+    title = plan.flag && plan.flag.tier === 'top' && !plan.flag.choice ? '旗杆登顶！去领奖吧！' : '去玩游戏吧！';
   } else if (plan.phase === 'draft') {
     title = '准备开始';
     if (first) nextTask = first.name + ' · ' + first.minutes + ' 分钟';
@@ -112,7 +104,7 @@ function render() {
   const parts = snapshot.day.split('-');
   const weekday = '日一二三四五六'[new Date(snapshot.day + 'T12:00:00Z').getUTCDay()];
   write(day, Number(parts[1]) + '月' + Number(parts[2]) + '日 星期' + weekday);
-  detail.hidden = !timedTask && gameEndsAt == null;
+  detail.hidden = !timedTask;
   updateClock();
 }
 
