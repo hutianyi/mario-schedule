@@ -100,6 +100,6 @@ export function taskReward(task) {
 export function progressDelta(plan) {
   if (plan.flag) return plan.flag.targetAt - plan.flag.at;
   const completed = plan.tasks.filter(task => task.finishedAt !== null);
-  const task = completed.at(-1);
+  const task = completed[completed.length - 1];
   return task?.plannedFinishAt == null ? null : task.plannedFinishAt - task.finishedAt;
 }

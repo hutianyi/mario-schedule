@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#17132a">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32">
+  <link rel="stylesheet" href="/tv.css">
+  <title>Mario Schedule · 电视看板</title>
+  <script type="module" src="/tv.js"></script>
+</head>
+<body>
+  <div class="board">
+    <header class="masthead">
+      <div class="brand"><img src="/icon.png" width="42" height="42" alt="">Mario Schedule</div>
+      <p id="connection" class="connection" role="status">正在连接 Mac</p>
+    </header>
+    <main>
+      <h1 class="evening"><time id="day">今晚安排</time> <time id="clock"></time></h1>
+      <section id="course-panel" class="course panel" aria-label="完成进度" hidden>
+        <p id="pace" class="pace" hidden></p>
+        <canvas id="course" role="img" aria-label="像素小跑者的任务路线"></canvas>
+        <div class="course-info">
+          <span id="count"></span><span id="goal"></span><span id="game-info"></span>
+        </div>
+      </section>
+      <div class="tasks">
+        <section class="current panel" aria-labelledby="current">
+          <p id="phase" class="label">今晚安排</p>
+          <h2 id="current">正在读取今晚的安排…</h2>
+          <p id="detail" class="detail" hidden></p>
+        </section>
+        <section class="next panel" aria-labelledby="next-label">
+          <h2 id="next-label" class="label">下一项</h2>
+          <p id="next">—</p>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

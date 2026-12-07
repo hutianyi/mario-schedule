@@ -3,4 +3,4 @@
 - 当前版本号记录在 `VERSION`。功能、界面、行为或启动方式有变化时，在 `CHANGELOG.md` 的「未发布」下追加一条，写清用户能感知到的变化。规则变化时，同时更新项目说明。
 - 正式定版时更新 `VERSION`，将当次条目移到带版本号和日期的章节。Git 标签使用 `v<版本号>`。
 - `data/` 是运行时目录，包含家庭计划、进度和备份。发布前检查提交文件中没有此目录、凭证、个人网络地址或测试数据。
-- 使用独立的临时数据文件验证新功能。启动命令可用 `python3 server.py --bind 127.0.0.1 --port 8766 --data /tmp/mario-schedule-test.json`。
+- 使用独立的临时数据文件验证新功能。启动命令可用 `python3 server.py --bind 127.0.0.1 --port 0 --data /tmp/mario-schedule-test.json`，实际端口见启动输出。

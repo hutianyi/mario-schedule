@@ -97,7 +97,7 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
   });
   const finished = points.filter(({ task }) => task.finishedAt !== null);
   const current = points.find(({ task }) => task.finishedAt === null);
-  const lastX = finished.at(-1)?.x ?? left;
+  const lastX = finished[finished.length - 1]?.x ?? left;
   let x = lastX;
   if (plan.phase === 'active' && current) {
     const ratio = Math.min(.74, actualMs(current.task, now) / (current.task.minutes * MINUTE));

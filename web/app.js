@@ -226,7 +226,7 @@ function dateLabel() {
 }
 
 function header(actions = '') {
-  return `<header class="page-title"><div><h1>${dateLabel()}</h1><time data-now></time></div>
+  return `<header class="page-title"><h1>${dateLabel()} <time data-now></time></h1>
     <div class="page-actions">${actions}</div></header>`;
 }
 

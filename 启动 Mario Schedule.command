@@ -1,7 +1,7 @@
 #!/bin/zsh
 cd -- "${0:A:h}" || exit 1
-if /usr/bin/curl -fsS --max-time 2 http://localhost:8765/api/state >/dev/null; then
-  /usr/bin/open http://localhost:8765
-  exit
+url="http://127.0.0.1:8767/"
+if /usr/bin/curl -fs --max-time 2 "$url" | /usr/bin/grep -Fq '<title>Mario Schedule · 今晚安排</title>'; then
+  exec /usr/bin/open "$url"
 fi
 exec /usr/bin/python3 server.py --open

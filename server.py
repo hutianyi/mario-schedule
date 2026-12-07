@@ -30,6 +30,10 @@ BATH_ID = 'fixed-bath'
 REWARD_AMOUNTS = {'game': 3, 'money': 1}
 FILES = {
     '/': ('index.html', 'text/html; charset=utf-8'),
+    '/tv': ('tv.html', 'text/html; charset=utf-8'),
+    '/tv/': ('tv.html', 'text/html; charset=utf-8'),
+    '/tv.css': ('tv.css', 'text/css; charset=utf-8'),
+    '/tv.js': ('tv.js', 'text/javascript; charset=utf-8'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
     '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
     '/course.js': ('course.js', 'text/javascript; charset=utf-8'),
@@ -411,14 +415,14 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description='Mario Schedule 家庭日程')
     parser.add_argument('--bind', default='0.0.0.0')
-    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--port', type=int, default=8767)
     parser.add_argument('--data', type=Path, default=ROOT / 'data' / 'schedule.json')
     parser.add_argument('--open', action='store_true', help='启动时打开浏览器')
     args = parser.parse_args()
     with ThreadingHTTPServer((args.bind, args.port), Handler) as server:
         server.store = Store(args.data)
         port = server.server_port
-        print(f'Mac 打开 http://localhost:{port}', flush=True)
+        print(f'Mac 打开 http://127.0.0.1:{port}', flush=True)
         if args.bind == '0.0.0.0':
             try:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -428,7 +432,7 @@ def main():
             except OSError:
                 pass
         if args.open:
-            threading.Thread(target=webbrowser.open, args=(f'http://localhost:{port}',), daemon=True).start()
+            threading.Thread(target=webbrowser.open, args=(f'http://127.0.0.1:{port}',), daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -37,7 +37,7 @@ button:disabled { cursor: default; opacity: .45; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.55rem, 4.6vw, 2.35rem); font-weight: 820; line-height: 1.2; }
 h2 { font-size: clamp(1.05rem, 3.7vw, 1.28rem); font-weight: 780; }
-.page-title time { display: block; margin-top: 6px; color: var(--yellow); font: 750 1.12rem ui-monospace, Menlo, monospace; }
+.page-title time { margin-inline-start: .28rem; color: var(--yellow); white-space: nowrap; }
 .page-actions, .form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .panel {
   background: var(--surface); border: 2px solid var(--line);

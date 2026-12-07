@@ -1,0 +1,88 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+  color: #f9f1ff;
+  background: #17132a;
+  --muted: #d0c3e1;
+  --teal: #95f4ce;
+  --yellow: #ffd468;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, p { margin: 0; }
+
+.board { width: min(100%, 1350px); margin: auto; padding: 3vh 6vw 4vh; }
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 2vh;
+  border-bottom: 2px solid #54416f;
+}
+.brand { display: flex; align-items: center; margin-right: 1em; font-weight: 800; }
+.brand img { margin-right: .6em; image-rendering: pixelated; }
+.brand, .connection { font-size: clamp(1rem, 2vw, 1.5rem); }
+.connection { color: var(--muted); }
+.connection::before {
+  content: "";
+  display: inline-block;
+  width: .55em;
+  height: .55em;
+  margin-right: .55em;
+  vertical-align: .1em;
+  background: var(--yellow);
+}
+.connection[data-online="true"]::before { background: var(--teal); }
+
+main { margin-top: 3vh; }
+.evening { margin-bottom: 2vh; font-size: clamp(1.55rem, 4vw, 3rem); line-height: 1.2; }
+#clock { color: var(--yellow); white-space: nowrap; }
+.panel {
+  min-width: 0;
+  padding: clamp(14px, 3vw, 34px);
+  background: #271e3e;
+  border: 2px solid #705a92;
+  box-shadow: 5px 5px 0 #0e0b19;
+}
+.course { padding: 0; }
+.pace, .course-info { padding: .55em .8em; font-size: clamp(1rem, 2vw, 1.45rem); }
+.pace { color: var(--teal); font-weight: 750; }
+.pace[data-tone="warning"] { color: #ffba9e; }
+#course { display: block; width: 100%; height: clamp(112px, 28vh, 220px); image-rendering: pixelated; background: #5893d1; }
+.course-info { display: flex; flex-wrap: wrap; justify-content: space-between; color: var(--muted); }
+.course-info span { margin-right: .5em; }
+#game-info { color: var(--yellow); }
+.tasks { display: grid; grid-template-columns: 1.5fr 1fr; gap: 2vw; margin-top: 3vh; }
+.current {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 21vh;
+  background: #2e2249;
+  border-color: #a18bcc;
+}
+.label { color: var(--muted); font-size: clamp(1rem, 2.15vw, 1.75rem); font-weight: 700; }
+#current {
+  margin: .2em 0;
+  font-size: clamp(1.8rem, 5vw, 4rem);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.detail { color: var(--yellow); font-size: clamp(1.1rem, 2.7vw, 2.25rem); font-weight: 700; }
+.detail, #count, #clock { font-variant-numeric: tabular-nums; }
+.next p { margin-top: .28em; font-size: clamp(1.35rem, 3.35vw, 2.75rem); font-weight: 750; overflow-wrap: anywhere; }
+
+@media (orientation: landscape) and (max-height: 650px) {
+  .board { padding-top: 2vh; }
+  .masthead { padding-bottom: 1.3vh; }
+  main, .tasks { margin-top: 2vh; }
+  .evening { margin-bottom: 1.4vh; }
+  #course { height: clamp(112px, 24vh, 145px); }
+  .tasks .panel { min-height: 0; padding: 7px 20px; }
+}
+
+@media (max-width: 520px) {
+  .tasks { grid-template-columns: 1fr; gap: 12px; }
+}
