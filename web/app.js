@@ -1,4 +1,4 @@
-import { MINUTE, DINNER, BATH, actualMs, buildPlan, forecast, planSteps, progressDelta, remainingTasks, withEyeBreaks } from './schedule.js';
+import { MINUTE, HIT_DURATION, DINNER, BATH, actualMs, buildPlan, forecast, isBreak, newCompletion, paceLabel, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
 import { drawCourse } from './course.js';
 
 const presets = [
@@ -37,6 +37,7 @@ let wizard;
 let settingsOpen = false;
 let ticketOpen = false;
 let effect;
+let resumed = false;
 let lastPaint = 0;
 let draftConflictDay;
 
@@ -78,10 +79,9 @@ async function send(body) {
 }
 
 function accept(next) {
-  const latest = next.plan.tasks.filter(task => task.finishedAt !== null).at(-1);
-  if (state?.day === next.day && latest && !state.plan.tasks.some(task => task.id === latest.id && task.finishedAt !== null)) {
-    effect = { id: latest.id, since: performance.now() };
-  }
+  if (state?.day !== next.day || resumed || document.hidden || connection.dataset.online !== 'true') effect = undefined;
+  else effect = newCompletion(state, next, performance.now()) ?? effect;
+  resumed = false;
   clockOffset = next.now - Date.now();
   state = next;
   status(true);
@@ -341,6 +341,7 @@ function editor() {
 }
 
 function completedMessage(task) {
+  if (isBreak(task)) return task.kind === 'eye' ? '眼睛放松已结束' : '休息已结束';
   const difference = task.minutes - minutes(task.elapsedMs);
   if (difference > 0) return `${safe(task.name)}省了 ${difference} 分钟`;
   if (difference < 0) return `${safe(task.name)}多用了 ${-difference} 分钟`;
@@ -423,14 +424,14 @@ function live() {
 }
 
 function recentEffect() {
-  return effect && performance.now() - effect.since < 1300 ? effect : undefined;
+  return effect && performance.now() - effect.since < HIT_DURATION ? effect : undefined;
 }
 
 function openRewardDialog() {
   const dialog = document.querySelector('#reward-dialog');
   if (!dialog) return;
   const delay = state.plan.flag?.choice || matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? 0 : Math.max(0, 1250 - (performance.now() - (recentEffect()?.since ?? -2000)));
+    ? 0 : Math.max(0, HIT_DURATION - (performance.now() - (recentEffect()?.since ?? -2000)));
   setTimeout(() => {
     if (dialog.isConnected && !dialog.open) dialog.showModal();
   }, delay);
@@ -446,7 +447,7 @@ function render() {
   openRewardDialog();
 }
 
-function updateScheduleAlert(plan, result) {
+function updateScheduleAlert(plan, result, pace) {
   const banner = app.querySelector('[data-schedule-alert]');
   if (!banner) return;
   const planning = plan.phase === 'draft';
@@ -477,6 +478,9 @@ function updateScheduleAlert(plan, result) {
     title = '预计游戏时间缩短';
     detail = `按现在的进度，预计还能玩 ${duration(result.game)}。`;
   }
+  if (working && tone && (pace.tone === 'ahead' || (pace.tone === 'behind' && !pace.deadline) || pace.tone === 'rest')) {
+    detail += ` ${paceLabel(pace)}。`;
+  }
   banner.hidden = !tone;
   banner.dataset.tone = tone;
   app.querySelector('[data-pace]').hidden = Boolean(tone);
@@ -492,21 +496,28 @@ function updateClock() {
   const view = editView() ? editSnapshot() : state;
   const now = currentTime();
   const result = forecast(view, now);
+  const progress = runnerPace(state, now, view === state ? result : undefined);
   const set = (selector, value) => {
     const element = app.querySelector(selector);
     if (element) element.textContent = value;
   };
   set('[data-now]', time.format(now));
   const plan = state.plan;
-  updateScheduleAlert(view.plan, result);
+  updateScheduleAlert(view.plan, result, progress);
   const pace = app.querySelector('[data-pace]');
   if (pace) {
-    const delta = plan.flag ? progressDelta(plan) : null;
-    const tone = delta === null ? 'waiting' : delta > 2 * MINUTE ? 'ahead' : delta < -2 * MINUTE ? 'behind' : 'on-time';
-    const label = tone === 'ahead' ? `提前 ${duration(delta)}` : tone === 'behind' ? `落后 ${duration(-delta)}` : '准时';
-    const message = delta !== null ? `洗漱完成时 · ${label}` :
-      plan.phase === 'draft' ? '还未开始' : remainingTasks(plan).length ? '时间够用' : '任务已完成';
-    pace.dataset.tone = plan.phase === 'active' && delta === null ? 'ahead' : tone;
+    let tone = progress.tone;
+    let message = paceLabel(progress);
+    if (plan.flag) {
+      const delta = plan.flag.targetAt - plan.flag.at;
+      tone = delta > 2 * MINUTE ? 'ahead' : delta < -2 * MINUTE ? 'behind' : 'on-time';
+      const label = tone === 'ahead' ? `提前 ${duration(delta)}` : tone === 'behind' ? `落后 ${duration(-delta)}` : '准时';
+      message = `洗漱完成时 · ${label}`;
+    } else if (tone === 'idle') {
+      tone = 'waiting';
+      message = plan.phase === 'draft' ? '还未开始' : '任务已完成';
+    }
+    pace.dataset.tone = tone;
     if (pace.textContent !== message) pace.textContent = message;
   }
   const doneCount = view.plan.tasks.filter(task => task.finishedAt !== null).length +
@@ -536,8 +547,7 @@ function paintCourse(frame) {
     ? { ...view.plan, tasks: [...state.plan.tasks.filter(task => task.finishedAt !== null), ...draft.tasks] }
     : view.plan;
   const now = currentTime();
-  const { short } = forecast({ ...view, plan }, now);
-  drawCourse(canvas, plan, now, recentEffect(), frame, short);
+  drawCourse(canvas, plan, now, recentEffect(), frame, runnerPace(state, now));
 }
 
 function animateCourse(frame) {
@@ -928,9 +938,18 @@ document.addEventListener('visibilitychange', () => {
     updateClock();
     if (dirty) void flush();
     else void refresh();
+  } else {
+    resumed = true;
+    effect = undefined;
   }
 });
-window.addEventListener('pageshow', () => void refresh());
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    resumed = true;
+    effect = undefined;
+  }
+  void refresh();
+});
 window.addEventListener('online', () => dirty ? void flush() : void refresh());
 setInterval(updateClock, 1000);
 setInterval(() => { if (!document.hidden) void refresh(); }, 3500);

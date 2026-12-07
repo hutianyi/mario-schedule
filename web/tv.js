@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { MINUTE, forecast } from './schedule.js';
+import { MINUTE, HIT_DURATION, forecast, newCompletion, paceLabel, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -19,14 +19,14 @@ const gameInfo = byId('game-info');
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Shanghai' });
 
 let snapshot;
-let lastSync;
+let clockOffset = 0;
 let request;
 let retry;
 let online = false;
 let timedTask;
 let gameEndsAt;
-let scheduleShort = 0;
 let effect;
+let resumed = false;
 let lastPaint = 0;
 
 function write(element, text) {
@@ -39,7 +39,7 @@ function timer(ms, countingDown) {
 }
 
 function currentTime() {
-  return snapshot.now + (performance.now() - lastSync);
+  return Date.now() + clockOffset;
 }
 
 function updateClock() {
@@ -55,23 +55,26 @@ function updateClock() {
   if (coursePanel.hidden) return;
   const plan = snapshot.plan;
   const result = forecast(snapshot, now);
-  scheduleShort = result.short;
+  const progress = runnerPace(snapshot, now, result);
   const minutes = value => Math.round(value / MINUTE);
   const timing = plan.phase === 'draft' || timedTask;
   pace.hidden = !timing;
-  pace.dataset.tone = result.short > 0 || result.gameGap > 0 ? 'warning' : 'ready';
+  pace.dataset.tone = result.short > 0 || result.gameGap > 0 || progress.tone === 'behind' ? 'warning' : 'ready';
   if (timing) {
-    write(pace, result.short > 0 ? '预计任务超时 ' + Math.ceil(result.short / MINUTE) + ' 分钟' :
-      result.gameGap > 0 ? '预计游戏时间缩短' : plan.phase === 'draft' ? '还未开始' : '时间够用');
+    const label = plan.phase === 'draft' ? '还未开始' : paceLabel(progress);
+    const warning = result.short > 0 ? '今晚预计超时 ' + Math.ceil(result.short / MINUTE) + ' 分钟' :
+      result.gameGap > 0 ? '预计游戏时间缩短' : '';
+    write(pace, warning && warning !== label ? warning + ' · ' + label : label);
   }
   write(gameInfo, plan.phase === 'done' ? '已玩 ' + minutes(plan.gameUsedMs) + ' 分钟' :
     '游戏约 ' + minutes(result.game) + ' 分钟' + (minutes(result.free) ? ' · 自由 ' + minutes(result.free) + ' 分钟' : ''));
 }
 
 function animateCourse(frame) {
-  const recent = effect && frame - effect.since < 1250;
+  const recent = effect && frame - effect.since < HIT_DURATION;
   if (online && !document.hidden && !coursePanel.hidden && frame - lastPaint >= (recent ? 25 : 125)) {
-    drawCourse(course, snapshot.plan, currentTime(), recent ? effect : undefined, frame, scheduleShort);
+    const now = currentTime();
+    drawCourse(course, snapshot.plan, now, recent ? effect : undefined, frame, runnerPace(snapshot, now));
     lastPaint = frame;
   }
   requestAnimationFrame(animateCourse);
@@ -142,16 +145,11 @@ function refresh() {
       disconnected();
       return;
     }
-    const completed = result.plan.tasks.filter(task => task.finishedAt !== null);
-    const latest = completed[completed.length - 1];
-    if (snapshot && snapshot.day === result.day && latest &&
-        !snapshot.plan.tasks.some(task => task.id === latest.id && task.finishedAt !== null)) {
-      effect = { id: latest.id, since: performance.now() };
-    } else if (!snapshot || snapshot.day !== result.day) {
-      effect = undefined;
-    }
+    if (!online || !snapshot || snapshot.day !== result.day || resumed || document.hidden) effect = undefined;
+    else effect = newCompletion(snapshot, result, performance.now()) || effect;
+    resumed = false;
     snapshot = result;
-    lastSync = performance.now();
+    clockOffset = result.now - Date.now();
     online = true;
     connection.dataset.online = 'true';
     write(connection, '已连接 Mac');
@@ -167,8 +165,18 @@ function refresh() {
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh();
+  else {
+    resumed = true;
+    effect = undefined;
+  }
 });
-window.addEventListener('pageshow', refresh);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    resumed = true;
+    effect = undefined;
+  }
+  refresh();
+});
 window.addEventListener('online', refresh);
 window.addEventListener('offline', disconnected);
 setInterval(updateClock, 1000);

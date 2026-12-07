@@ -1,4 +1,4 @@
-import { actualMs, MINUTE, taskReward } from './schedule.js';
+import { actualMs, HIT_DURATION, isBreak, MINUTE } from './schedule.js';
 
 const runner = [
   '.....IIIIII.....',
@@ -26,10 +26,12 @@ const jumpBoots = ['...ITI..TTI.....', '..IBBI..IBBI....', '..III...IIII....', '
 const runnerHeight = runner.length + boots[0].length;
 const star = ['....X....', '....X....', '...XXX...', 'XXXXXXXXX', '.XXXXXXX.',
   '..XXXXX..', '..XXXXX..', '.XXX.XXX.', '.X.....X.'];
+const sparkle = ['..X..', '..X..', 'XXXXX', '..X..', '..X..'];
 const colors = {
   I: '#252139', O: '#e77535', H: '#ffb451', S: '#ffd09e', K: '#694450',
   A: '#cd795e', W: '#fff3ce', T: '#378c87', B: '#614258'
 };
+const starColors = { ...colors, O: '#ffd468', H: '#fff2a0', T: '#806be2' };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 function fill(ctx, color, x, y, width, height) {
@@ -79,7 +81,7 @@ function drawBrick(ctx, x, y, complete) {
   fill(ctx, '#6f5367', x + 2, y + 5, 1, 2);
 }
 
-export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
+export function drawCourse(canvas, plan, now, effect, frame, pace) {
   const width = Math.max(112, Math.round(canvas.clientWidth / 3));
   const height = 52;
   if (canvas.width !== width) canvas.width = width;
@@ -99,7 +101,7 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
   const current = points.find(({ task }) => task.finishedAt === null);
   const lastX = finished[finished.length - 1]?.x ?? left;
   let x = lastX;
-  if (plan.phase === 'active' && current) {
+  if (plan.phase === 'active' && current && !isBreak(current.task)) {
     const ratio = Math.min(.74, actualMs(current.task, now) / (current.task.minutes * MINUTE));
     x += (current.x - x) * ratio;
   }
@@ -113,10 +115,15 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
   fill(ctx, '#b0d6c6', flagX - 3, ground - 2, 7, 2);
 
   const age = effect ? frame - effect.since : Infinity;
-  const animated = age < 1250 && !reducedMotion.matches;
-  const hit = animated ? points.findIndex(({ task }) => task.id === effect.id) : -1;
+  const latest = finished[finished.length - 1];
+  const hit = age < HIT_DURATION && effect.id === latest?.task.id &&
+    plan.phase === 'active' && plan.gameStartedAt == null && !reducedMotion.matches
+    ? points.indexOf(latest) : -1;
+  const hitTask = points[hit]?.task;
+  const feedback = !hitTask || flag ? null : hitTask.id === pace.starId ? 'star' :
+    hitTask.elapsedMs - hitTask.minutes * MINUTE >= 5 * MINUTE ? 'brick' : 'coin';
   for (const [index, point] of points.entries()) {
-    if (index !== hit || age < 390 || taskReward(point.task) !== 'brick') {
+    if (index !== hit || age < 390 || feedback !== 'brick') {
       drawBrick(ctx, point.x, ground - 31 - (index === hit && age >= 365 && age < 510 ? 2 : 0), point.task.finishedAt !== null && (index !== hit || age >= 390));
     }
   }
@@ -124,7 +131,7 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
   if (flag) {
     x = flagX - 7;
     lift = Math.max(0, ground - runnerHeight - flagY);
-    if (animated && hit >= 0) lift *= Math.min(1, Math.max(0, (age - 390) / 610));
+    if (hit >= 0) lift *= Math.min(1, Math.max(0, (age - 390) / 610));
   }
   let jumping = false;
   if (hit >= 0) {
@@ -139,24 +146,23 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
     jumping = jump > 0 && jump < 1;
     if (age >= 390 && age < 1080) {
       const y = Math.max(1, ground - 32 - (age - 390) / 36);
-      const reward = taskReward(point.task);
-      if (reward === 'star') pixels(ctx, star, point.x - 4, y - 5, { X: '#fff2a0' });
-      if (reward === 'coin') {
+      if (feedback === 'star') pixels(ctx, star, point.x - 4, y - 5, { X: '#fff2a0' });
+      if (feedback === 'coin') {
         fill(ctx, '#ffca4e', point.x - 2, y - 4, 5, 5);
         fill(ctx, '#fff1a8', point.x, y - 3, 1, 3);
       }
-      if (reward === 'brick') {
+      if (feedback === 'brick') {
         fill(ctx, '#ffc766', point.x - 4 - (age - 390) / 90, y + 2, 2, 2);
         fill(ctx, '#ffc766', point.x + 4 + (age - 390) / 90, y + 5, 2, 2);
       }
     }
   }
-  const behind = Boolean(current) && plan.phase === 'active' && !flag && scheduleShort > 0;
-  const stride = current && plan.phase === 'active' && !reducedMotion.matches
+  const behind = pace.tone === 'behind';
+  const stride = current && plan.phase === 'active' && !isBreak(current.task) && !reducedMotion.matches
     ? Math.floor(frame / (behind ? 100 : 145)) % boots.length : 0;
   const y = ground - runnerHeight - lift;
-  const flashing = hit >= 0 && age > 510 && taskReward(points[hit].task) === 'star' && Math.floor(age / 85) % 2;
-  const palette = flashing ? { ...colors, O: '#fff5a3', T: '#a7ffee', W: '#ffffff' } : colors;
+  const flashing = pace.starAge != null && (reducedMotion.matches || Math.floor(pace.starAge / 420) % 2 === 0);
+  const palette = flashing ? starColors : colors;
   pixels(ctx, [...runner, ...(jumping ? jumpBoots : boots[stride])], x - 8, y, palette);
   if (jumping) {
     pixels(ctx, ['.II.', 'IWWI', '.OWI', '..OI'], x + 5, y + 6, palette);
@@ -164,5 +170,9 @@ export function drawCourse(canvas, plan, now, effect, frame, scheduleShort) {
   if (behind) {
     fill(ctx, '#adf3fa', x + 7, y - 3, 1, 2);
     fill(ctx, '#adf3fa', x + 9, y - 1, 1, 2);
+  }
+  if (pace.tone === 'ahead' || pace.starAge != null) {
+    pixels(ctx, sparkle, x + 7, y - 5, { X: '#fff2a0' });
+    if (flashing) pixels(ctx, sparkle, x - 13, y + 3, { X: '#b4ffe7' });
   }
 }

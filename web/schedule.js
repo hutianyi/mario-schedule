@@ -1,4 +1,10 @@
 export const MINUTE = 60_000;
+export const HIT_DURATION = 1250;
+export const STAR_DURATION = 10_000;
+
+const AHEAD = 5 * MINUTE;
+const LATE = 2 * MINUTE;
+const STAR_GAIN = 2 * MINUTE;
 
 export function remainingTasks(plan) {
   return plan.tasks.filter(task => task.finishedAt === null);
@@ -9,12 +15,14 @@ export function actualMs(task, now) {
     ? 0 : Math.max(0, now - task.startedAt));
 }
 
+function remainingMs(task, now) {
+  return Math.max(0, task.minutes * MINUTE - actualMs(task, now));
+}
+
 export function forecast(state, now) {
   const { plan, startAt, deadlineAt } = state;
   const base = plan.phase === 'draft' ? startAt : now;
-  const required = remainingTasks(plan).reduce(
-    (sum, task) => sum + Math.max(0, task.minutes * MINUTE - actualMs(task, now)), 0
-  );
+  const required = remainingTasks(plan).reduce((sum, task) => sum + remainingMs(task, now), 0);
   const gameInProgress = plan.gameStartedAt === null
     ? 0 : Math.max(0, Math.min(now, plan.gameEndsAt) - plan.gameStartedAt);
   const bonus = plan.flag?.choice === 'game' ? (plan.flag.amount ?? 5) : 0;
@@ -89,17 +97,65 @@ export function clockMinutes(value) {
   return hour * 60 + minute;
 }
 
-export function taskReward(task) {
-  if (task.finishedAt === null) return null;
-  const estimate = task.minutes * MINUTE;
-  const saved = estimate - task.elapsedMs;
-  if (saved >= 5 * MINUTE && saved >= estimate * .2) return 'star';
-  return saved > -5 * MINUTE ? 'coin' : 'brick';
+export function isBreak(task) {
+  return task.kind === 'eye' || task.kind === 'rest';
 }
 
-export function progressDelta(plan) {
-  if (plan.flag) return plan.flag.targetAt - plan.flag.at;
-  const completed = plan.tasks.filter(task => task.finishedAt !== null);
-  const task = completed[completed.length - 1];
-  return task?.plannedFinishAt == null ? null : task.plannedFinishAt - task.finishedAt;
+export function runnerPace(state, now, result = forecast(state, now)) {
+  const { plan, startAt, deadlineAt } = state;
+  if (plan.phase !== 'active' || plan.flag || plan.gameStartedAt != null) return { tone: 'idle' };
+
+  let target = startAt;
+  let latestDelta, star, current;
+  let finishedWork = false;
+  for (const task of plan.tasks) {
+    target = task.plannedFinishAt ?? (target + (task.kind === 'rest' ? 0 : task.minutes * MINUTE));
+    if (task.finishedAt == null) {
+      current = task;
+      break;
+    }
+    const delta = target - task.finishedAt;
+    if (!isBreak(task)) {
+      finishedWork = true;
+      if (delta >= AHEAD && (latestDelta == null || latestDelta < AHEAD || delta - latestDelta >= STAR_GAIN)) star = task;
+    }
+    latestDelta = delta;
+  }
+
+  const resting = current && isBreak(current);
+  if (current && !resting && result.short > LATE) return { tone: 'behind', delta: -result.short, deadline: true };
+
+  if (current && plan.format === 2 && current.id === BATH) target = deadlineAt - plan.gameLimit * MINUTE;
+  const delta = current && !resting ? target - now - remainingMs(current, now) : latestDelta;
+  let tone = 'idle';
+  if (resting) tone = 'rest';
+  else if (current && delta < -LATE) tone = 'behind';
+  else if (current && delta >= AHEAD && finishedWork) tone = 'ahead';
+  else if (current) tone = 'on-time';
+  const age = star ? now - star.finishedAt : Infinity;
+  // All screens use the completion time, including screens that learned about it on their next poll.
+  const starAge = tone !== 'behind' && age >= 0 && age < STAR_DURATION ? age : null;
+  return { tone, delta, starAge, starId: starAge == null ? null : star.id };
+}
+
+export function paceLabel(pace) {
+  if (pace.tone === 'ahead') return `领先 ${Math.floor(pace.delta / MINUTE)} 分钟`;
+  if (pace.tone === 'behind') {
+    const minutes = Math.ceil(-pace.delta / MINUTE);
+    return pace.deadline ? `今晚预计超时 ${minutes} 分钟` : `比计划晚约 ${minutes} 分钟`;
+  }
+  if (pace.tone === 'rest') return '休息中';
+  return '按计划进行';
+}
+
+export function newCompletion(previous, next, frame) {
+  if (!previous || previous.day !== next.day) return undefined;
+  const tasks = next.plan.tasks.filter(task => task.finishedAt != null);
+  const latest = tasks[tasks.length - 1];
+  // Give a connected TV time to receive a new completion on its four-second poll.
+  if (latest && !isBreak(latest) && latest.finishedAt <= next.now && next.now - latest.finishedAt < 6000 &&
+      !previous.plan.tasks.some(task => task.id === latest.id && task.finishedAt != null)) {
+    return { id: latest.id, since: frame };
+  }
+  return undefined;
 }
