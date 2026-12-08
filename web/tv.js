@@ -9,6 +9,8 @@ const current = byId('current');
 const detail = byId('detail');
 const next = byId('next');
 const nextPanel = byId('next-panel');
+const tasksPanel = byId('tasks');
+const celebration = byId('celebration');
 const count = byId('count');
 const day = byId('day');
 const clock = byId('clock');
@@ -76,20 +78,17 @@ function render() {
   const completed = total - remaining.length;
   const first = remaining[0];
   const following = remaining[1];
+  const celebrating = plan.phase === 'done' || (plan.phase === 'active' && !first);
   let label = '今晚安排';
   let title = '今晚还没排计划';
   let nextTask;
   timedTask = undefined;
 
-  if (plan.phase === 'done') {
-    title = '今天完成啦！';
-  } else if (plan.phase === 'active' && first) {
+  if (plan.phase === 'active' && first) {
     label = '当前任务';
     title = first.name;
     nextTask = following;
     timedTask = first;
-  } else if (plan.phase === 'active') {
-    title = plan.flag && plan.flag.tier === 'top' && !plan.flag.choice ? '旗杆登顶！去领奖吧！' : '去玩游戏吧！';
   } else if (plan.phase === 'draft') {
     title = '准备开始';
     nextTask = first;
@@ -97,11 +96,13 @@ function render() {
 
   write(phase, label);
   write(current, title);
+  celebration.hidden = !celebrating;
+  tasksPanel.hidden = celebrating;
   nextPanel.hidden = !nextTask;
-  nextPanel.parentElement.classList.toggle('single-task', !nextTask);
+  tasksPanel.classList.toggle('single-task', !nextTask);
   if (nextTask) write(next, nextTask.name + ' · ' + nextTask.minutes + ' 分钟');
   write(count, completed + ' / ' + total + ' 项');
-  coursePanel.hidden = plan.phase === 'new';
+  coursePanel.hidden = celebrating || plan.phase === 'new';
   goal.hidden = plan.format === 2;
   if (!goal.hidden) write(goal, '截止 ' + plan.deadline);
   day.dateTime = snapshot.day;

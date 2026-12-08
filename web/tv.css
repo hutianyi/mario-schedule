@@ -11,6 +11,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
 h1, h2, p { margin: 0; }
+[hidden] { display: none !important; }
 
 .board { width: min(100%, 1350px); margin: auto; padding: 3vh 6vw 4vh; }
 .masthead {
@@ -74,6 +75,14 @@ main { margin-top: 3vh; }
 .detail { color: var(--yellow); font-size: clamp(1.1rem, 2.7vw, 2.25rem); font-weight: 700; }
 .detail, #count, #clock { font-variant-numeric: tabular-nums; }
 .next p { margin-top: .28em; font-size: clamp(1.35rem, 3.35vw, 2.75rem); font-weight: 750; overflow-wrap: anywhere; }
+.celebration {
+  padding: clamp(24px, 7vh, 76px) clamp(14px, 4vw, 48px);
+  border-color: var(--yellow);
+  text-align: center;
+}
+.celebration-star { color: var(--yellow); font-size: clamp(2rem, 5vw, 4rem); line-height: 1; }
+.celebration h2 { margin: .25em 0; color: var(--yellow); font-size: clamp(2rem, 6vw, 5rem); line-height: 1.15; }
+.celebration p { font-size: clamp(1.15rem, 2.8vw, 2.25rem); line-height: 1.5; }
 
 @media (orientation: landscape) and (max-height: 650px) {
   .board { padding-top: 2vh; }

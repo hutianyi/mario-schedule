@@ -370,7 +370,7 @@ function live() {
   let hero;
   if (done) {
     hero = `<div class="pixel-star" aria-hidden="true"></div>
-      <h2 tabindex="-1" data-finish-heading>今天完成啦！</h2><p class="celebration-message">所有任务都做完了，辛苦了！明天见！</p>
+      <h2 tabindex="-1" data-finish-heading>今天完成啦！</h2><p class="celebration-message">Mario，你真棒！明天继续加油！</p>
       ${ticket}`;
   } else if (current) {
     hero = `<h2>${safe(current.name)}</h2>
@@ -379,7 +379,7 @@ function live() {
   } else if (awaitingReward) {
     hero = '<h2>登上旗杆顶端！</h2>';
   } else {
-    hero = `<h2 tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : '去玩游戏吧！'}</h2>${ticket}
+    hero = `<h2 class="game-invitation-heading" tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : '去玩游戏吧！'}</h2>${ticket}
       <div class="form-actions" data-game-invitation><button class="primary big" data-action="gameStart">开始游戏</button></div>`;
   }
   const allowRest = !done && current && !lockedBath(current) && !['eye', 'rest'].includes(current.kind);

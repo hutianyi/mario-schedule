@@ -17,6 +17,11 @@
     </header>
     <main>
       <h1 class="evening"><time id="day">今晚安排</time> <time id="clock"></time></h1>
+      <section id="celebration" class="celebration panel" aria-labelledby="celebration-title" hidden>
+        <div class="celebration-star" aria-hidden="true">★</div>
+        <h2 id="celebration-title">今天完成啦！</h2>
+        <p>Mario，你真棒！明天继续加油！</p>
+      </section>
       <section id="course-panel" class="course panel" aria-label="完成进度" hidden>
         <p id="pace" class="pace" hidden></p>
         <canvas id="course" role="img" aria-label="像素小跑者的任务路线"></canvas>
@@ -24,7 +29,7 @@
           <span id="count"></span><span id="goal"></span>
         </div>
       </section>
-      <div class="tasks">
+      <div id="tasks" class="tasks">
         <section class="current panel" aria-labelledby="current">
           <p id="phase" class="label">今晚安排</p>
           <h2 id="current">正在读取今晚的安排…</h2>

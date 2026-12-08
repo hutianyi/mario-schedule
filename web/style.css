@@ -98,6 +98,8 @@ input[type="time"] { appearance: none; text-align: start; }
 .hero h2 { font-size: clamp(1.45rem, 5.5vw, 2.6rem); overflow-wrap: anywhere; }
 .hero .primary, .hero .form-actions { margin-top: 12px; }
 .hero .form-actions .primary { margin-top: 0; }
+.game-invitation-heading { text-align: center; }
+[data-game-invitation] { justify-content: center; }
 .elapsed { color: var(--muted); line-height: 1.45; margin-top: 7px; }
 .rest-button { margin-top: 9px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

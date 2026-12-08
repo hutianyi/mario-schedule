@@ -26,14 +26,22 @@ const jumpBoots = ['...ITI..TTI.....', '..IBBI..IBBI....', '..III...IIII....', '
 const runnerHeight = runner.length + boots[0].length;
 const star = ['....X....', '....X....', '...XXX...', 'XXXXXXXXX', '.XXXXXXX.',
   '..XXXXX..', '..XXXXX..', '.XXX.XXX.', '.X.....X.'];
-const sparkle = ['..X..', '..X..', 'XXXXX', '..X..', '..X..'];
+const smallStar = ['...X...', '...X...', 'XXXXXXX', '.XXXXX.', '..XXX..', '.XX.XX.', '.X...X.'];
+const smallStarOffsets = [[6, -8], [-15, -7], [9, 10], [-15, 10]];
 const sweatDrop = ['..D..', '.DWD.', '.DWW.', 'DWBCD', 'DBBCD', '.DDD.'];
 const sweatColors = { D: '#275178', B: '#66d6f5', C: '#a8efff', W: '#effdff' };
 const colors = {
   I: '#252139', O: '#e77535', H: '#ffb451', S: '#ffd09e', K: '#694450',
   A: '#cd795e', W: '#fff3ce', T: '#378c87', B: '#614258'
 };
-const starColors = { ...colors, O: '#ffd468', H: '#fff2a0', T: '#806be2' };
+const starPalettes = [
+  { I: '#603529', O: '#ffc83d', H: '#fff38f', S: '#ffe1a3', K: '#915a3c',
+    A: '#e38c4f', W: '#fff8d2', T: '#ffab48', B: '#dd8341' },
+  { I: '#51305f', O: '#ff88c4', H: '#ffcaef', S: '#ffe0ee', K: '#954e83',
+    A: '#e483aa', W: '#fff2fd', T: '#d5a0ff', B: '#b27ae2' },
+  { I: '#234b61', O: '#64e3e1', H: '#befff4', S: '#d0ffea', K: '#477b84',
+    A: '#7ecdae', W: '#eaffff', T: '#83f0ad', B: '#55c7a3' }
+];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 function fill(ctx, color, x, y, width, height) {
@@ -182,15 +190,20 @@ export function drawCourse(canvas, plan, now, effect, frame, pace) {
   const stride = current && plan.phase === 'active' && !isBreak(current.task) && !reducedMotion.matches
     ? Math.floor(frame / (behind ? 100 : 145)) % boots.length : 0;
   const y = ground - runnerHeight - lift;
-  const flashing = pace.starAge != null && (reducedMotion.matches || Math.floor(pace.starAge / 420) % 2 === 0);
-  const palette = flashing ? starColors : colors;
+  const hasStar = pace.starAge != null;
+  const palette = hasStar
+    ? starPalettes[reducedMotion.matches ? 0 : Math.floor(pace.starAge / 250) % starPalettes.length]
+    : colors;
   pixels(ctx, [...runner, ...(jumping ? jumpBoots : boots[stride])], x - 8, y, palette);
   if (jumping) {
     pixels(ctx, ['.II.', 'IWWI', '.OWI', '..OI'], x + 5, y + 6, palette);
   }
   if (behind) drawSweat(ctx, x, y, frame);
-  if (pace.tone === 'ahead' || pace.starAge != null) {
-    pixels(ctx, sparkle, x + 7, y - 5, { X: '#fff2a0' });
-    if (flashing) pixels(ctx, sparkle, x - 13, y + 3, { X: '#b4ffe7' });
+  if (pace.tone === 'ahead' && !hasStar) {
+    const position = reducedMotion.matches ? 0 : Math.floor(frame / 1000) % smallStarOffsets.length;
+    const [offsetX, offsetY] = smallStarOffsets[position];
+    const bright = reducedMotion.matches || frame % 1000 < 500;
+    const starX = Math.max(0, Math.min(width - smallStar[0].length, x + offsetX));
+    pixels(ctx, smallStar, starX, y + offsetY, { X: bright ? '#fff2a0' : '#af7944' });
   }
 }
