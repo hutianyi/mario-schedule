@@ -10,6 +10,7 @@ import threading
 import time
 import webbrowser
 from datetime import datetime
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -23,11 +24,11 @@ CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 TASK_ID = re.compile(r'[a-zA-Z0-9_-]{1,80}')
 KINDS = {'study', 'routine', 'eye', 'rest'}
 DEFAULTS = dict(start='17:00', deadline='20:30', game=10, exercise=0,
-                chinese=30, math=20, english=20, simple=15)
+                chinese=30, math=20, english=20, simple=15, dinner=45, bath=15, extraTasks=[])
 MINUTE_DEFAULTS = ('game', 'exercise', 'chinese', 'math', 'english', 'simple')
 DINNER_ID = 'fixed-dinner'
 BATH_ID = 'fixed-bath'
-REWARD_AMOUNTS = {'game': 3, 'money': 1}
+REWARD_AMOUNTS = {'game': 5, 'money': 2}
 FILES = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/tv': ('tv.html', 'text/html; charset=utf-8'),
@@ -94,12 +95,27 @@ def clean_tasks(raw):
     return tasks
 
 
-def daily_defaults(body):
+def daily_defaults(body, previous):
     result = times(body)
     for key in MINUTE_DEFAULTS:
         value = body.get(key)
         validate(integer(value, 0, 720), '分钟数要在 0 到 720 之间。')
         result[key] = value
+    for key in ('dinner', 'bath'):
+        value = body.get(key, previous[key])
+        validate(integer(value, 1, 720), '吃饭和洗漱请输入 1 到 720 分钟。')
+        result[key] = value
+    extra = body.get('extraTasks', previous['extraTasks'])
+    validate(isinstance(extra, list) and len(extra) <= 89, '最多可保存 89 项自定义默认任务。')
+    result['extraTasks'] = []
+    for task in extra:
+        validate(isinstance(task, dict))
+        name, minutes = task.get('name'), task.get('minutes')
+        validate(isinstance(name, str) and 1 <= len(name.strip()) <= 32, '任务名称请输入 1 到 32 个字。')
+        name = name.strip()
+        validate(name not in {'吃饭', '洗漱'}, '请在吃饭和洗漱这一行设置时长。')
+        validate(integer(minutes, 1, 720), '自定义任务时长需在 1 分钟到 12 小时之间。')
+        result['extraTasks'].append(dict(name=name, minutes=minutes))
     return result
 
 
@@ -113,9 +129,8 @@ def check_fixed_tasks(tasks):
     dinner = next((task for task in tasks if task['id'] == DINNER_ID), None)
     bath = tasks[-1] if tasks and tasks[-1]['id'] == BATH_ID else None
     validate(dinner and dinner['name'] == '吃饭' and dinner['kind'] == 'routine' and
-             dinner['minutes'] == 45 and bath and bath['name'] == '洗漱' and
-             bath['kind'] == 'routine' and bath['minutes'] == 15,
-             '吃饭固定 45 分钟，洗漱固定 15 分钟并排在最后。')
+             bath and bath['name'] == '洗漱' and bath['kind'] == 'routine',
+             '计划需要包含吃饭，并把洗漱排在最后。')
 
 
 def assign_targets(plan, day):
@@ -265,7 +280,7 @@ class Store:
             if body.get('saveDefaults') is True:
                 defaults = {**state['defaults'], **settings}
         elif action == 'defaults':
-            defaults = daily_defaults(body)
+            defaults = daily_defaults(body, state['defaults'])
         elif action == 'start':
             validate(phase == 'draft' and remaining, '请先添加今晚要做的事。')
             plan.update(phase='active', startedAt=now)
@@ -388,7 +403,11 @@ class Handler(BaseHTTPRequestHandler):
             self.api()
         elif self.path in FILES:
             name, mime = FILES[self.path]
-            self.respond(200, (ROOT / 'web' / name).read_bytes(), mime)
+            content = (ROOT / 'web' / name).read_bytes()
+            if name == 'index.html':
+                version = escape((ROOT / 'VERSION').read_text(encoding='utf-8').strip())
+                content = content.replace(b'{{VERSION}}', version.encode('utf-8'))
+            self.respond(200, content, mime)
         else:
             self.send_error(404)
 

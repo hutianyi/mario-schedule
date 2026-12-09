@@ -117,6 +117,9 @@ export const planSteps = [
 export function buildPlan(values, newTask) {
   const selected = planSteps.slice(3).filter(([key]) => values[key] > 0)
     .map(([key, , , label, kind]) => newTask(label, kind, values[key]));
+  for (const { name, minutes } of values.extraTasks ?? []) {
+    selected.push(newTask(name, 'routine', minutes));
+  }
   const eye = anchor => newTask('眼睛放松', 'eye', 5, anchor);
   let clock = clockMinutes(values.start);
   const boundaries = [clock];
@@ -129,8 +132,8 @@ export function buildPlan(values, newTask) {
   const distance = value => Math.max(0, 17 * 60 + 30 - value, value - (18 * 60 + 30));
   const dinnerIndex = boundaries.reduce((best, value, index) =>
     distance(value) < distance(boundaries[best]) ? index : best, 0);
-  selected.splice(dinnerIndex, 0, { ...newTask('吃饭', 'routine', 45), id: DINNER });
-  selected.push({ ...newTask('洗漱', 'routine', 15), id: BATH });
+  selected.splice(dinnerIndex, 0, { ...newTask('吃饭', 'routine', values.dinner ?? 45), id: DINNER });
+  selected.push({ ...newTask('洗漱', 'routine', values.bath ?? 15), id: BATH });
   return withEyeBreaks(selected, [], eye);
 }
 

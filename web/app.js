@@ -225,13 +225,25 @@ function dateLabel() {
 }
 
 function header(actions = '') {
+  const settings = settingsOpen
+    ? '<button class="secondary page-settings" data-action="close-settings">返回</button>'
+    : '<button class="secondary page-settings" data-action="settings">设置</button>';
   return `<header class="page-title"><h1>${dateLabel()} <time data-now></time></h1>
-    <div class="page-actions">${actions}</div></header>`;
+    ${actions ? `<div class="page-actions">${actions}</div>` : ''}${settings}</header>`;
 }
 
-function settingsInput(key, label, type, value) {
-  const limits = type === 'number' ? 'min="0" max="720" step="1" inputmode="numeric"' : '';
+function settingsInput(key, label, type, value, min = 0) {
+  const limits = type === 'number' ? `min="${min}" max="720" step="1" inputmode="numeric"` : '';
   return `<label>${label}<span class="input-unit"><input name="${key}" type="${type}" value="${safe(value)}" ${limits} required>${type === 'number' ? '<span>分钟</span>' : ''}</span></label>`;
+}
+
+function defaultTaskRow({ name = '', minutes = 0 } = {}) {
+  return `<div class="default-task">
+    <label>任务名称<input name="extraName" value="${safe(name)}" maxlength="32" required></label>
+    <label>小时<input name="extraHours" type="number" min="0" max="12" step="1" inputmode="numeric" value="${Math.floor(minutes / 60)}" required></label>
+    <label>分钟<input name="extraMinutes" type="number" min="0" max="59" step="1" inputmode="numeric" value="${minutes % 60}" required></label>
+    <button class="remove" type="button" data-action="remove-default-task" aria-label="删除默认任务">×</button>
+  </div>`;
 }
 
 function wizardPage() {
@@ -252,20 +264,34 @@ function wizardPage() {
 
 function settingsPage() {
   const plan = state.plan;
-  return `${header('<button class="secondary" data-action="close-settings">返回今晚</button>')}
-  <section class="panel settings-block"><h2>今晚的时间</h2>
+  const defaults = state.defaults;
+  const canEditTonight = !wizard && ['draft', 'active'].includes(plan.phase) && !plan.flag && plan.gameStartedAt === null;
+  return `${header()}
+  ${canEditTonight ? `<section class="panel settings-block"><h2>今晚的时间</h2>
     <form id="today-settings">
-      <div class="settings-grid">${settingsInput('start', '开始时间', 'time', plan.start)}
-      ${settingsInput('deadline', '结束时间', 'time', plan.deadline)}
-      ${settingsInput('game', '今天计划游戏时间', 'number', plan.gameLimit)}</div>
+      <div class="settings-rows">
+        <div class="settings-pair">${settingsInput('start', '开始时间', 'time', plan.start)}
+        ${settingsInput('deadline', '结束时间', 'time', plan.deadline)}</div>
+        ${settingsInput('game', '今天计划游戏时间', 'number', plan.gameLimit)}
+      </div>
       <button class="primary" type="submit">保存今晚的时间</button>
     </form>
-  </section>
+  </section>` : ''}
   <section class="panel settings-block"><h2>每天的默认时间</h2>
     <form id="default-settings">
-      <div class="settings-grid">${planSteps.map(([key, label, type]) =>
-        settingsInput(key, key === 'game' ? '游戏时间' : label, type, state.defaults[key])).join('')}</div>
-      <button class="primary" type="submit">保存默认时间</button>
+      <div class="settings-rows">
+        <div class="settings-pair">${settingsInput('start', '开始时间', 'time', defaults.start)}
+        ${settingsInput('deadline', '结束时间', 'time', defaults.deadline)}</div>
+        <div class="settings-pair">${settingsInput('dinner', '吃饭时长', 'number', defaults.dinner ?? 45, 1)}
+        ${settingsInput('bath', '洗漱时长', 'number', defaults.bath ?? 15, 1)}</div>
+        ${planSteps.slice(2).map(([key, label, type]) =>
+          settingsInput(key, key === 'game' ? '游戏时间' : label, type, defaults[key])).join('')}
+      </div>
+      <div class="default-tasks" id="default-tasks">${(defaults.extraTasks ?? []).map(task => defaultTaskRow(task)).join('')}</div>
+      <div class="form-actions settings-actions">
+        <button class="secondary" type="button" data-action="add-default-task">＋ 增加默认任务</button>
+        <button class="primary" type="submit">保存默认时间</button>
+      </div>
     </form>
   </section>`;
 }
@@ -316,7 +342,7 @@ function editor() {
     : '<button class="primary" data-action="back">返回今晚</button>';
   return `${header(`
     ${planning ? '<button class="secondary" data-action="wizard">重新计划</button>' : ''}
-    <button class="secondary" data-action="settings">设置</button>${start}`)}
+    ${start}`)}
   ${coursePanel()}
   <section class="panel tasks-panel">
     <div class="section-head"><h2>今晚的顺序</h2><span>按住卡片，上下拖动</span></div>
@@ -388,8 +414,7 @@ function live() {
   const completedList = `<ol class="task-list">${completed.map(task => taskCard(task, {
     complete: true, latest: recentEffect()?.id === task.id
   })).join('')}</ol>`;
-  return `${header(`
-    ${locked ? '' : '<button class="secondary" data-action="edit">编辑任务</button><button class="secondary" data-action="settings">设置</button>'}`)}
+  return `${header(locked ? '' : '<button class="secondary" data-action="edit">编辑任务</button>')}
   ${done ? heroPanel : ''}
   ${coursePanel()}
   ${done ? '' : heroPanel}
@@ -421,8 +446,8 @@ function openRewardDialog() {
 function render() {
   endSort(false);
   app.setAttribute('aria-busy', 'false');
-  app.innerHTML = wizard || state.plan.phase === 'new' ? wizardPage() :
-    settingsOpen ? settingsPage() : editView() ? editor() : live();
+  app.innerHTML = settingsOpen ? settingsPage() :
+    wizard || state.plan.phase === 'new' ? wizardPage() : editView() ? editor() : live();
   updateClock();
   paintCourse(performance.now());
   openRewardDialog();
@@ -609,6 +634,16 @@ app.addEventListener('click', async event => {
     if (action === 'settings' && !await flush()) return;
     settingsOpen = action === 'settings';
     render();
+    app.querySelector('.page-settings')?.focus();
+  } else if (action === 'add-default-task') {
+    const list = app.querySelector('#default-tasks');
+    list.insertAdjacentHTML('beforeend', defaultTaskRow());
+    list.lastElementChild.querySelector('input').focus();
+  } else if (action === 'remove-default-task') {
+    const row = button.closest('.default-task');
+    const next = row.nextElementSibling?.querySelector('input');
+    row.remove();
+    (next ?? app.querySelector('[data-action="add-default-task"]')).focus();
   } else if (action === 'reward') {
     void perform(action, { choice: button.dataset.choice });
   } else if (action === 'edit' || action === 'back') {
@@ -678,12 +713,19 @@ app.addEventListener('submit', async event => {
       announce('结束时间要晚于开始时间。');
       return;
     }
+    const isDefault = form.id === 'default-settings';
+    const hours = fields.getAll('extraHours');
+    const minutes = fields.getAll('extraMinutes');
+    const extraTasks = fields.getAll('extraName').map((name, index) => ({
+      name: name.trim(), minutes: Number(hours[index]) * 60 + Number(minutes[index])
+    }));
+    for (const key of ['extraName', 'extraHours', 'extraMinutes']) fields.delete(key);
     const settings = Object.fromEntries([...fields].map(([key, value]) =>
       [key, ['start', 'deadline'].includes(key) ? value : Number(value)]));
-    const saved = form.id === 'default-settings'
-      ? await perform('defaults', settings)
+    const saved = isDefault
+      ? await perform('defaults', { ...settings, extraTasks })
       : await perform('save', { ...draftFromPlan(), ...settings, gameLimit: settings.game });
-    if (saved) announce(form.id === 'default-settings' ? '已保存每天的默认时间。' : '已保存今晚的时间。');
+    if (saved) announce(isDefault ? '已保存每天的默认时间。' : '已保存今晚的时间。');
     return;
   }
   if (form.id !== 'custom-task') return;
