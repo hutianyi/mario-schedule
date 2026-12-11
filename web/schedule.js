@@ -125,19 +125,23 @@ export function buildPlan(values, newTask) {
     selected.push(newTask(name, 'routine', minutes));
   }
   const eye = anchor => newTask('眼睛放松', 'eye', 5, anchor);
-  let clock = clockMinutes(values.start);
-  const boundaries = [clock];
-  const estimated = withEyeBreaks(selected, [], eye);
-  for (let i = 0; i < estimated.length; i++) {
-    clock += estimated[i].minutes;
-    if (estimated[i + 1]?.autoFor !== estimated[i].id) boundaries.push(clock);
+  if (values.includeDinner !== false) {
+    let clock = clockMinutes(values.start);
+    const boundaries = [clock];
+    const estimated = withEyeBreaks(selected, [], eye);
+    for (let i = 0; i < estimated.length; i++) {
+      clock += estimated[i].minutes;
+      if (estimated[i + 1]?.autoFor !== estimated[i].id) boundaries.push(clock);
+    }
+    // Prefer the first boundary in the dinner window, otherwise the nearest boundary.
+    const distance = value => Math.max(0, 17 * 60 + 30 - value, value - (18 * 60 + 30));
+    const dinnerIndex = boundaries.reduce((best, value, index) =>
+      distance(value) < distance(boundaries[best]) ? index : best, 0);
+    selected.splice(dinnerIndex, 0, { ...newTask('吃饭', 'routine', values.dinner ?? 45), id: DINNER });
   }
-  // Prefer the first boundary in the dinner window, otherwise the nearest boundary.
-  const distance = value => Math.max(0, 17 * 60 + 30 - value, value - (18 * 60 + 30));
-  const dinnerIndex = boundaries.reduce((best, value, index) =>
-    distance(value) < distance(boundaries[best]) ? index : best, 0);
-  selected.splice(dinnerIndex, 0, { ...newTask('吃饭', 'routine', values.dinner ?? 45), id: DINNER });
-  selected.push({ ...newTask('洗漱', 'routine', values.bath ?? 15), id: BATH });
+  if (values.includeBath !== false) {
+    selected.push({ ...newTask('洗漱', 'routine', values.bath ?? 15), id: BATH });
+  }
   return withEyeBreaks(selected, [], eye);
 }
 
@@ -192,11 +196,15 @@ export function completionFeedback(plan, task, pace) {
   return task.elapsedMs - task.minutes * MINUTE >= 5 * MINUTE ? 'brick' : 'coin';
 }
 
-export function newCompletion(previous, next, frame) {
+export function newCourseEffect(previous, next, frame) {
   if (!previous || previous.day !== next.day) return undefined;
   const tasks = next.plan.tasks.filter(task => task.finishedAt != null);
   const latest = tasks[tasks.length - 1];
   // Give a connected TV time to receive a new completion on its four-second poll.
+  const flag = next.plan.flag;
+  if (flag && previous.plan.flag?.at !== flag.at && flag.at <= next.now && next.now - flag.at < 6000) {
+    return { flag: true, id: latest?.finishedAt === flag.at ? latest.id : null, since: frame };
+  }
   if (latest && !isBreak(latest) && latest.finishedAt <= next.now && next.now - latest.finishedAt < 6000 &&
       !previous.plan.tasks.some(task => task.id === latest.id && task.finishedAt != null)) {
     return { id: latest.id, since: frame };

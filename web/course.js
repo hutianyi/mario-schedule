@@ -181,13 +181,14 @@ export function drawCourse(canvas, plan, now, effect, frame, pace) {
   const flag = plan.flag;
   const age = effect ? frame - effect.since : Infinity;
   const latest = finished[finished.length - 1];
+  const raisingFlag = flag && effect?.flag && age < FLAG_DURATION && !reducedMotion.matches;
   const hit = age < (flag ? FLAG_DURATION : HIT_DURATION) && effect.id === latest?.task.id &&
-    (plan.phase === 'active' || (plan.phase === 'done' && flag)) &&
+    (flag ? raisingFlag : plan.phase === 'active') &&
     plan.gameStartedAt == null && !reducedMotion.matches
     ? points.indexOf(latest) : -1;
   const slideStart = FLAG_CLIMB_END + 180;
   const slideEnd = FLAG_DURATION - 160;
-  const slide = hit < 0 ? 1 : Math.min(1, Math.max(0, (age - slideStart) / (slideEnd - slideStart)));
+  const slide = raisingFlag ? Math.min(1, Math.max(0, (age - slideStart) / (slideEnd - slideStart))) : 1;
   const raisedFlagY = { top: 7, middle: 16, low: 25 }[flag?.tier] ?? 7;
   const loweredFlagY = ground - flagFaceHeight - 2;
   const flagY = flag ? raisedFlagY + (loweredFlagY - raisedFlagY) * slide : raisedFlagY;
@@ -211,8 +212,11 @@ export function drawCourse(canvas, plan, now, effect, frame, pace) {
   let lift = 0;
   if (flag) {
     x = flagX - 7;
-    const climb = Math.min(1, Math.max(0, (age - HIT_IMPACT) / (FLAG_CLIMB_END - HIT_IMPACT)));
-    lift = Math.max(0, ground - runnerHeight - raisedFlagY) * climb * (1 - slide);
+    if (raisingFlag) {
+      x = lastX + (x - lastX) * Math.min(1, age / HIT_IMPACT);
+      const climb = Math.min(1, Math.max(0, (age - HIT_IMPACT) / (FLAG_CLIMB_END - HIT_IMPACT)));
+      lift = Math.max(0, ground - runnerHeight - raisedFlagY) * climb * (1 - slide);
+    }
   }
   let jumping = false;
   if (hit >= 0) {

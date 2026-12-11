@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { FLAG_DURATION, HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
+import { FLAG_DURATION, HIT_DURATION, forecast, gameGoalNotice, newCourseEffect, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -63,7 +63,7 @@ function updateClock() {
 }
 
 function animateCourse(frame) {
-  const duration = snapshot?.plan.flag ? FLAG_DURATION : HIT_DURATION;
+  const duration = effect?.flag ? FLAG_DURATION : HIT_DURATION;
   const recent = effect && frame - effect.since < duration;
   if (online && !document.hidden && !coursePanel.hidden && frame - lastPaint >= (recent ? 25 : 125)) {
     const now = currentTime();
@@ -82,7 +82,7 @@ function render() {
   const first = remaining[0];
   const following = remaining[1];
   const celebrating = plan.phase === 'done' || (plan.phase === 'active' && !first && !plan.flag);
-  const flagRemaining = celebrating && plan.flag && effect && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  const flagRemaining = celebrating && plan.flag && effect?.flag && !matchMedia('(prefers-reduced-motion: reduce)').matches
     ? effect.since + FLAG_DURATION - performance.now() : 0;
   const playingFlag = flagRemaining > 0;
   if (playingFlag) flagCelebrationTimer = setTimeout(render, flagRemaining);
@@ -141,7 +141,7 @@ function refresh() {
       return;
     }
     if (!online || !snapshot || snapshot.day !== result.day || resumed || document.hidden) effect = undefined;
-    else effect = newCompletion(snapshot, result, performance.now()) || effect;
+    else effect = newCourseEffect(snapshot, result, performance.now()) || effect;
     resumed = false;
     snapshot = result;
     clockOffset = result.now - Date.now();

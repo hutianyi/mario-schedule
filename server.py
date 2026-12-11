@@ -28,6 +28,7 @@ DEFAULTS = dict(start='17:00', deadline='20:30', game=10, exercise=0,
 MINUTE_DEFAULTS = ('game', 'exercise', 'chinese', 'math', 'english', 'simple')
 DINNER_ID = 'fixed-dinner'
 BATH_ID = 'fixed-bath'
+FIXED_TASKS = {DINNER_ID: '吃饭', BATH_ID: '洗漱'}
 REWARD_AMOUNTS = {'game': 5, 'money': 2}
 FILES = {
     '/': ('index.html', 'text/html; charset=utf-8'),
@@ -131,12 +132,13 @@ def new_plan(defaults):
                 startedAt=None, gameStartedAt=None, gameEndsAt=None, gameUsedMs=0)
 
 
-def check_fixed_tasks(tasks):
-    dinner = next((task for task in tasks if task['id'] == DINNER_ID), None)
-    bath = tasks[-1] if tasks and tasks[-1]['id'] == BATH_ID else None
-    validate(dinner and dinner['name'] == '吃饭' and dinner['kind'] == 'routine' and
-             bath and bath['name'] == '洗漱' and bath['kind'] == 'routine',
-             '计划需要包含吃饭，并把洗漱排在最后。')
+def check_fixed_tasks(tasks, expected):
+    fixed = {task['id']: task for task in tasks if task['id'] in FIXED_TASKS}
+    validate(fixed.keys() == expected and
+             all(task['name'] == FIXED_TASKS[task_id] and task['kind'] == 'routine'
+                 for task_id, task in fixed.items()),
+             '吃饭和洗漱的安排须与生成计划时的选择一致。')
+    validate(BATH_ID not in fixed or tasks[-1]['id'] == BATH_ID, '洗漱需要排在最后。')
 
 
 def assign_targets(plan, day):
@@ -158,6 +160,11 @@ def flag_tier(delta):
     if delta >= 5 * MINUTE:
         return 'top'
     return 'low' if delta < -2 * MINUTE else 'middle'
+
+
+def reach_flag(plan, day, now):
+    goal = flag_target(plan, day)
+    plan['flag'] = dict(tier=flag_tier(goal - now), at=now, targetAt=goal, choice=None)
 
 
 def pending(plan):
@@ -233,7 +240,7 @@ class Store:
             self.commit(plan, day)
         return dict(day=day, now=now, revision=self.data['revision'], defaults=self.data['defaults'],
                     startAt=timestamp(day, plan['start']), deadlineAt=timestamp(day, plan['deadline']),
-                    rewardAmounts=REWARD_AMOUNTS, plan=plan)
+                    rewardAmounts=REWARD_AMOUNTS, canChooseRoutines=True, plan=plan)
 
     def action(self, body, state):
         plan = copy.deepcopy(state['plan'])
@@ -249,8 +256,10 @@ class Store:
             settings = times(body)
             limit = body.get('gameLimit')
             validate(integer(limit, 0, 720), '游戏时间请输入 0 到 720 分钟。')
+            routines = {DINNER_ID: body.get('includeDinner', True), BATH_ID: body.get('includeBath', True)}
+            validate(all(type(included) is bool for included in routines.values()), '请选择是否安排吃饭和洗漱。')
             tasks = clean_tasks(body.get('tasks'))
-            check_fixed_tasks(tasks)
+            check_fixed_tasks(tasks, {task_id for task_id, included in routines.items() if included})
             previous = plan.get('previousDraft')
             if not previous and phase == 'draft':
                 previous = {key: value for key, value in plan.items() if key != 'previousDraft'}
@@ -278,9 +287,12 @@ class Store:
                 old = previous.get(task['id'])
                 if old:
                     task.update(startedAt=old['startedAt'], elapsedMs=old['elapsedMs'])
-            plan.update(**settings, tasks=completed + tasks, gameLimit=limit, suppressed=suppressed)
+            tasks = completed + tasks
             if is_course:
-                check_fixed_tasks(plan['tasks'])
+                expected = {task['id'] for task in plan['tasks'] if task['id'] in FIXED_TASKS}
+                check_fixed_tasks(tasks, expected)
+            plan.update(**settings, tasks=tasks, gameLimit=limit, suppressed=suppressed)
+            if is_course:
                 assign_targets(plan, day)
             if phase == 'active' and not current:
                 start_next(plan, now)
@@ -289,17 +301,18 @@ class Store:
         elif action == 'defaults':
             defaults = daily_defaults(body, state['defaults'])
         elif action == 'start':
-            validate(phase == 'draft' and remaining, '请先添加今晚要做的事。')
+            validate(phase == 'draft' and (remaining or is_course), '请先添加今晚要做的事。')
             plan.update(phase='active', startedAt=now)
             if is_course:
                 assign_targets(plan, day)
+                if not remaining:
+                    reach_flag(plan, day, now)
             start_next(plan, now)
         elif action == 'complete':
             validate(phase == 'active' and current and body.get('id') == current['id'], '当前任务已更新。')
             current.update(elapsedMs=elapsed(current, now), finishedAt=now)
-            if is_course and current['id'] == BATH_ID:
-                goal = flag_target(plan, day)
-                plan['flag'] = dict(tier=flag_tier(goal - now), at=now, targetAt=goal, choice=None)
+            if is_course and len(remaining) == 1:
+                reach_flag(plan, day, now)
             start_next(plan, now)
         elif action == 'rest':
             validate(phase == 'active' and plan['gameStartedAt'] is None and
@@ -321,6 +334,7 @@ class Store:
             validate(isinstance(ids, list) and len(ids) == len(by_id) and
                      all(isinstance(task_id, str) for task_id in ids) and set(ids) == set(by_id))
             validate(not current or ids[0] == current['id'], '当前任务保持在第一项。')
+            validate(not is_course or BATH_ID not in by_id or ids[-1] == BATH_ID, '洗漱需要排在最后。')
             detached = body.get('detached')
             completed = [task for task in plan['tasks'] if task['finishedAt'] is not None]
             if isinstance(detached, str) and detached in by_id and by_id[detached]['autoFor']:
@@ -329,7 +343,6 @@ class Store:
                 by_id[detached]['autoFor'] = None
             plan['tasks'] = completed + [by_id[task_id] for task_id in ids]
             if is_course:
-                check_fixed_tasks(plan['tasks'])
                 assign_targets(plan, day)
         elif action == 'reward':
             flag = plan.get('flag')

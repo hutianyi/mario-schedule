@@ -1,4 +1,4 @@
-import { MINUTE, HIT_DURATION, HURRY_SOUND_DELAY, FLAG_CLIMB_END, FLAG_DURATION, STAR_DURATION, DINNER, BATH, actualMs, buildPlan, completionFeedback, forecast, gameGoalNotice, isBreak, newCompletion, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
+import { MINUTE, HIT_DURATION, HURRY_SOUND_DELAY, FLAG_CLIMB_END, FLAG_DURATION, STAR_DURATION, DINNER, BATH, actualMs, buildPlan, completionFeedback, forecast, gameGoalNotice, isBreak, newCourseEffect, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
 import { drawCourse, waitForBrickImpact } from './course.js';
 
 const presets = [
@@ -85,7 +85,7 @@ async function send(body) {
 
 function accept(next) {
   if (state?.day !== next.day || resumed || document.hidden || connection.dataset.online !== 'true') effect = undefined;
-  else effect = newCompletion(state, next, performance.now()) ?? effect;
+  else effect = newCourseEffect(state, next, performance.now()) ?? effect;
   resumed = false;
   clockOffset = next.now - Date.now();
   state = next;
@@ -99,7 +99,8 @@ async function refresh() {
     const next = await send();
     if (busy || request || dirty || sorting || wizard || settingsOpen) return;
     if (state && next.revision < state.revision) return;
-    if (!state || next.day !== state.day || next.revision !== state.revision) {
+    if (!state || next.day !== state.day || next.revision !== state.revision ||
+        next.canChooseRoutines !== state.canChooseRoutines) {
       if (state && next.plan.phase !== state.plan.phase) editing = false;
       accept(next);
       draft = undefined;
@@ -260,21 +261,23 @@ async function playCelebrationSound(day, ready) {
   playTaskSound(buffer, taskAudio.currentTime);
 }
 
+async function playFlagSequence(audioReady) {
+  const { day } = state;
+  const flagEffect = recentEffect();
+  playingStar?.stop();
+  playingFlagSound = true;
+  try {
+    await cueFlagSound(audioReady, day, flagEffect?.flag ? flagEffect : undefined);
+  } finally {
+    playingFlagSound = false;
+    if (state.day === day) render();
+  }
+}
+
 async function cueCompletionSounds(taskId, audioReady) {
   const completion = recentEffect();
   const { day, plan, now } = state;
   const task = plan.tasks.find(item => item.id === taskId);
-  if (plan.flag && task?.finishedAt === plan.flag.at && !remainingTasks(plan).length) {
-    playingStar?.stop();
-    playingFlagSound = true;
-    try {
-      await cueFlagSound(audioReady, day, completion?.id === taskId ? completion : undefined);
-    } finally {
-      playingFlagSound = false;
-      if (state.day === day) render();
-    }
-    return;
-  }
   const pace = runnerPace(state, now);
   const feedback = plan.phase === 'active' && completion?.id === taskId
     ? completionFeedback(plan, task, pace) : null;
@@ -321,16 +324,22 @@ async function perform(action, fields = {}) {
   const closesDay = action === 'gameStart' || action === 'finish';
   if (busy || ((closesDay || action === 'reward') && (playingFlagSound || flagAnimationRemaining()))) return;
   busy = true;
-  const audioReady = action === 'complete' || closesDay ? prepareTaskAudio() : undefined;
-  if (taskAudio && (closesDay || (action === 'complete' && remainingTasks(state.plan).length === 1))) {
+  const endsTasks = (action === 'complete' && remainingTasks(state.plan).length === 1) ||
+    (action === 'start' && (draft ?? state.plan).tasks.length === 0);
+  const audioReady = action === 'complete' || endsTasks || closesDay ? prepareTaskAudio() : undefined;
+  if (taskAudio && (closesDay || endsTasks)) {
     celebrationSounds.forEach(file => void loadTaskSound(file));
   }
   try {
     if (dirty || request) {
       if (!await flush()) return;
     }
+    const hadFlag = state.plan.flag;
     accept(await send({ action, ...fields }));
-    if (action === 'complete') void cueCompletionSounds(fields.id, audioReady);
+    if (state.plan.flag && !hadFlag) {
+      editing = false;
+      void playFlagSequence(audioReady);
+    } else if (action === 'complete') void cueCompletionSounds(fields.id, audioReady);
     if (action === 'setup') wizard = undefined;
     if (action === 'save' || action === 'defaults') settingsOpen = false;
     if (action === 'start' || action === 'finish') editing = false;
@@ -388,16 +397,27 @@ function defaultTaskRow({ name = '', minutes = 0 } = {}) {
   </div>`;
 }
 
+function wizardStepCount() {
+  return planSteps.length + (state.canChooseRoutines ? 1 : 0);
+}
+
 function wizardPage() {
   if (!wizard) {
     return `${header()}<section class="panel entry"><button class="primary big" data-action="wizard">开始计划 <span aria-hidden="true">▶</span></button></section>`;
   }
-  const [key, label, type] = planSteps[wizard.index];
-  const last = wizard.index === planSteps.length - 1;
+  const [key, label, type] = planSteps[wizard.index] ?? [];
+  const total = wizardStepCount();
+  const last = wizard.index === total - 1;
+  const fields = key ? settingsInput(key, label, type, wizard.values[key]) :
+    `<fieldset class="wizard-routines">
+      <legend>今晚安排哪些生活事项？</legend>
+      <label><input type="checkbox" name="includeDinner" ${wizard.values.includeDinner ? 'checked' : ''}>吃饭</label>
+      <label><input type="checkbox" name="includeBath" ${wizard.values.includeBath ? 'checked' : ''}>洗漱</label>
+    </fieldset>`;
   return `${header()}<form class="panel wizard" id="wizard-form">
-    <div class="wizard-progress"><span>${wizard.index + 1} / ${planSteps.length}</span>
-      <progress value="${wizard.index + 1}" max="${planSteps.length}" aria-label="计划确认进度"></progress></div>
-    ${settingsInput(key, label, type, wizard.values[key])}
+    <div class="wizard-progress"><span>${wizard.index + 1} / ${total}</span>
+      <progress value="${wizard.index + 1}" max="${total}" aria-label="计划确认进度"></progress></div>
+    ${fields}
     <p class="field-error" id="wizard-error" role="alert"></p>
     <div class="form-actions"><button class="secondary" type="button" data-action="wizard-back">${wizard.index ? '上一步' : '返回'}</button>
       <button class="primary" type="submit">${last ? '生成计划' : '下一步 ▶'}</button></div>
@@ -457,15 +477,15 @@ function sortableRow(enabled) {
 }
 
 function taskCard(task, { editable = false, movable = false, current = false, complete = false, latest = false } = {}) {
-  const locked = fixedTask(task);
+  const fixed = fixedTask(task);
   const caption = complete ? `用时 ${duration(task.elapsedMs)}` :
     current ? '现在做这项' : task.autoFor ? '自动安排' : kinds[task.kind];
   return `<li class="task-card task-row ${task.kind}${complete ? ' is-complete' : ''}${latest ? ' just-completed' : ''}${current ? ' is-current' : ''}" data-row="${task.id}" ${sortableRow(movable)}>
     <div class="task-name"><strong>${complete ? '<span aria-hidden="true">✓ </span>' : ''}${safe(task.name)}</strong><small>${caption}</small></div>
-    ${editable && !locked
+    ${editable && !fixed
       ? `<label class="estimate"><input aria-label="${safe(task.name)}预计分钟数" type="number" inputmode="numeric" min="1" max="720" step="1" value="${task.minutes ?? ''}" data-minutes="${task.id}"><span>分钟</span></label>`
       : `<span class="planned">${task.minutes} 分钟</span>`}
-    ${editable && movable && !locked ? `<button type="button" class="remove" data-action="remove" data-id="${task.id}" aria-label="删除${safe(task.name)}">×</button>` : ''}
+    ${editable && movable && !fixed ? `<button type="button" class="remove" data-action="remove" data-id="${task.id}" aria-label="删除${safe(task.name)}">×</button>` : ''}
   </li>`;
 }
 
@@ -573,13 +593,13 @@ function live(waitingForFlag) {
 }
 
 function recentEffect() {
-  const duration = state?.plan.flag ? FLAG_DURATION : HIT_DURATION;
+  const duration = effect?.flag ? FLAG_DURATION : HIT_DURATION;
   return effect && performance.now() - effect.since < duration ? effect : undefined;
 }
 
 function flagAnimationRemaining() {
   const completion = state.plan.flag && recentEffect();
-  return completion && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  return completion?.flag && !matchMedia('(prefers-reduced-motion: reduce)').matches
     ? Math.max(0, completion.since + FLAG_DURATION - performance.now()) : 0;
 }
 
@@ -625,6 +645,12 @@ function updateClock() {
     if (element) element.textContent = value;
   };
   set('[data-now]', time.format(now));
+  const start = app.querySelector('[data-action="start"]');
+  if (start) {
+    const label = state.canChooseRoutines && view.plan.format === 2 && !view.plan.tasks.length
+      ? '前往旗杆 ▶' : '开始做任务 ▶';
+    if (start.textContent !== label) start.textContent = label;
+  }
   const plan = state.plan;
   updateScheduleAlert(view.plan, result);
   if (app.querySelector('[data-comparison-times]')) {
@@ -768,7 +794,7 @@ app.addEventListener('click', async event => {
   const { action, id: taskId, index } = button.dataset;
   if (action === 'wizard') {
     if (dirty && !await flush()) return;
-    wizard = { index: 0, values: { ...state.defaults } };
+    wizard = { index: 0, values: { ...state.defaults, includeDinner: true, includeBath: true } };
     render();
   } else if (action === 'wizard-back') {
     if (wizard.index) wizard.index--;
@@ -824,8 +850,9 @@ app.addEventListener('click', async event => {
 });
 
 app.addEventListener('input', event => {
-  if (wizard && event.target.form?.id === 'wizard-form') {
-    wizard.values[event.target.name] = event.target.value;
+  const input = event.target;
+  if (wizard && input.form?.id === 'wizard-form') {
+    wizard.values[input.name] = input.type === 'checkbox' ? input.checked : input.value;
   }
 });
 
@@ -834,20 +861,26 @@ app.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy) return;
   if (form.id === 'wizard-form') {
-    const [key, , type] = planSteps[wizard.index];
-    const value = form.elements[key].value;
-    wizard.values[key] = type === 'number' ? Number(value) : value;
-    if (key === 'deadline' && value <= wizard.values.start) {
-      form.querySelector('#wizard-error').textContent = '结束时间要晚于开始时间。';
-      return;
+    const [key, , type] = planSteps[wizard.index] ?? [];
+    if (key) {
+      const value = form.elements[key].value;
+      wizard.values[key] = type === 'number' ? Number(value) : value;
+      if (key === 'deadline' && value <= wizard.values.start) {
+        form.querySelector('#wizard-error').textContent = '结束时间要晚于开始时间。';
+        return;
+      }
+    } else {
+      wizard.values.includeDinner = form.elements.includeDinner.checked;
+      wizard.values.includeBath = form.elements.includeBath.checked;
     }
-    if (wizard.index < planSteps.length - 1) {
+    if (wizard.index < wizardStepCount() - 1) {
       wizard.index++;
       render();
       document.querySelector('#wizard-form input').focus();
     } else {
-      const { start, deadline, game } = wizard.values;
-      await perform('setup', { start, deadline, gameLimit: game, tasks: buildPlan(wizard.values, newTask) });
+      const { start, deadline, game, includeDinner, includeBath } = wizard.values;
+      await perform('setup', { start, deadline, gameLimit: game, includeDinner, includeBath,
+        tasks: buildPlan(wizard.values, newTask) });
     }
     return;
   }
@@ -875,7 +908,7 @@ app.addEventListener('submit', async event => {
   if (form.id !== 'custom-task') return;
   const name = fields.get('name').trim();
   if (!name || (state.plan.format === 2 && ['吃饭', '洗漱'].includes(name))) {
-    announce(name ? '吃饭和洗漱已经排在今晚的计划里。' : '请填写任务名称。');
+    announce(name ? '请在生成计划时选择是否安排吃饭和洗漱。' : '请填写任务名称。');
     return;
   }
   addTask(newTask(name, fields.get('kind'), Number(fields.get('minutes'))));
