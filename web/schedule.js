@@ -24,18 +24,17 @@ function remainingMs(task, now) {
 }
 
 export function forecast(state, now) {
-  const { plan, startAt, deadlineAt } = state;
-  const base = plan.phase === 'draft' ? startAt : now;
+  const { plan, deadlineAt } = state;
   const required = remainingTasks(plan).reduce((sum, task) => sum + remainingMs(task, now), 0);
   const budget = Math.max(0, plan.gameLimit * MINUTE - plan.gameUsedMs);
-  const available = deadlineAt - base - required;
+  const available = deadlineAt - now - required;
   const game = Math.max(0, Math.min(available, budget));
   return {
     game,
     gameGap: budget - game,
     free: Math.max(0, available - game),
     short: Math.max(0, -available),
-    end: base + required + budget,
+    end: now + required + budget,
     balance: available - budget
   };
 }
@@ -110,7 +109,7 @@ export const DINNER = 'fixed-dinner';
 export const BATH = 'fixed-bath';
 
 export const planSteps = [
-  ['start', '开始时间', 'time'], ['deadline', '结束时间', 'time'],
+  ['deadline', '结束时间', 'time'],
   ['game', '今天计划游戏时间', 'number'], ['exercise', '运动时间', 'number', '运动', 'routine'],
   ['chinese', '语文作业时间', 'number', '语文', 'study'],
   ['math', '数学作业时间', 'number', '数学', 'study'],
@@ -118,15 +117,15 @@ export const planSteps = [
   ['simple', '简单学时间', 'number', '简单学', 'study']
 ];
 
-export function buildPlan(values, newTask) {
-  const selected = planSteps.slice(3).filter(([key]) => values[key] > 0)
+export function buildPlan(values, newTask, startClock) {
+  const selected = planSteps.slice(2).filter(([key]) => values[key] > 0)
     .map(([key, , , label, kind]) => newTask(label, kind, values[key]));
   for (const { name, minutes } of values.extraTasks ?? []) {
     selected.push(newTask(name, 'routine', minutes));
   }
   const eye = anchor => newTask('眼睛放松', 'eye', 5, anchor);
   if (values.includeDinner !== false) {
-    let clock = clockMinutes(values.start);
+    let clock = clockMinutes(startClock);
     const boundaries = [clock];
     const estimated = withEyeBreaks(selected, [], eye);
     for (let i = 0; i < estimated.length; i++) {

@@ -129,13 +129,11 @@ function editView() {
 
 function editSnapshot() {
   if (!draft) return state;
-  const at = value => Date.parse(`${state.day}T${value}:00+08:00`);
-  return { ...state, plan: draft, startAt: at(draft.start), deadlineAt: at(draft.deadline) };
+  return { ...state, plan: draft, deadlineAt: Date.parse(`${state.day}T${draft.deadline}:00+08:00`) };
 }
 
 function validDraft() {
-  return /^\d\d:\d\d$/.test(draft.start) && /^\d\d:\d\d$/.test(draft.deadline) &&
-    draft.start < draft.deadline && Number.isInteger(draft.gameLimit) &&
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(draft.deadline) && Number.isInteger(draft.gameLimit) &&
     draft.gameLimit >= 0 && draft.gameLimit <= 720 &&
     draft.tasks.every(task => Number.isInteger(task.minutes) && task.minutes >= 1 && task.minutes <= 720);
 }
@@ -418,7 +416,6 @@ function wizardPage() {
     <div class="wizard-progress"><span>${wizard.index + 1} / ${total}</span>
       <progress value="${wizard.index + 1}" max="${total}" aria-label="计划确认进度"></progress></div>
     ${fields}
-    <p class="field-error" id="wizard-error" role="alert"></p>
     <div class="form-actions"><button class="secondary" type="button" data-action="wizard-back">${wizard.index ? '上一步' : '返回'}</button>
       <button class="primary" type="submit">${last ? '生成计划' : '下一步 ▶'}</button></div>
   </form>`;
@@ -432,8 +429,7 @@ function settingsPage() {
   ${canEditTonight ? `<section class="panel settings-block"><h2>今晚的时间</h2>
     <form id="today-settings">
       <div class="settings-rows">
-        <div class="settings-pair">${settingsInput('start', '开始时间', 'time', plan.start)}
-        ${settingsInput('deadline', '结束时间', 'time', plan.deadline)}</div>
+        ${settingsInput('deadline', '结束时间', 'time', plan.deadline)}
         ${settingsInput('game', '今天计划游戏时间', 'number', plan.gameLimit)}
       </div>
       <button class="primary" type="submit">保存今晚的时间</button>
@@ -442,11 +438,10 @@ function settingsPage() {
   <section class="panel settings-block"><h2>每天的默认时间</h2>
     <form id="default-settings">
       <div class="settings-rows">
-        <div class="settings-pair">${settingsInput('start', '开始时间', 'time', defaults.start)}
-        ${settingsInput('deadline', '结束时间', 'time', defaults.deadline)}</div>
+        ${settingsInput('deadline', '结束时间', 'time', defaults.deadline)}
         <div class="settings-pair">${settingsInput('dinner', '吃饭时长', 'number', defaults.dinner ?? 45, 1)}
         ${settingsInput('bath', '洗漱时长', 'number', defaults.bath ?? 15, 1)}</div>
-        ${planSteps.slice(2).map(([key, label, type]) =>
+        ${planSteps.slice(1).map(([key, label, type]) =>
           settingsInput(key, key === 'game' ? '游戏时间' : label, type, defaults[key])).join('')}
       </div>
       <div class="default-tasks" id="default-tasks">${(defaults.extraTasks ?? []).map(task => defaultTaskRow(task)).join('')}</div>
@@ -865,10 +860,6 @@ app.addEventListener('submit', async event => {
     if (key) {
       const value = form.elements[key].value;
       wizard.values[key] = type === 'number' ? Number(value) : value;
-      if (key === 'deadline' && value <= wizard.values.start) {
-        form.querySelector('#wizard-error').textContent = '结束时间要晚于开始时间。';
-        return;
-      }
     } else {
       wizard.values.includeDinner = form.elements.includeDinner.checked;
       wizard.values.includeBath = form.elements.includeBath.checked;
@@ -878,18 +869,14 @@ app.addEventListener('submit', async event => {
       render();
       document.querySelector('#wizard-form input').focus();
     } else {
-      const { start, deadline, game, includeDinner, includeBath } = wizard.values;
-      await perform('setup', { start, deadline, gameLimit: game, includeDinner, includeBath,
-        tasks: buildPlan(wizard.values, newTask) });
+      const { deadline, game, includeDinner, includeBath } = wizard.values;
+      await perform('setup', { deadline, gameLimit: game, includeDinner, includeBath,
+        tasks: buildPlan(wizard.values, newTask, time.format(currentTime())) });
     }
     return;
   }
   const fields = new FormData(form);
   if (form.id === 'default-settings' || form.id === 'today-settings') {
-    if (fields.get('deadline') <= fields.get('start')) {
-      announce('结束时间要晚于开始时间。');
-      return;
-    }
     const isDefault = form.id === 'default-settings';
     const hours = fields.getAll('extraHours');
     const minutes = fields.getAll('extraMinutes');
@@ -898,7 +885,7 @@ app.addEventListener('submit', async event => {
     }));
     for (const key of ['extraName', 'extraHours', 'extraMinutes']) fields.delete(key);
     const settings = Object.fromEntries([...fields].map(([key, value]) =>
-      [key, ['start', 'deadline'].includes(key) ? value : Number(value)]));
+      [key, key === 'deadline' ? value : Number(value)]));
     const saved = isDefault
       ? await perform('defaults', { ...settings, extraTasks })
       : await perform('save', { ...draftFromPlan(), ...settings, gameLimit: settings.game });

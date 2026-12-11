@@ -23,7 +23,7 @@ TIME_ZONE = ZoneInfo("Asia/Shanghai")
 CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 TASK_ID = re.compile(r'[a-zA-Z0-9_-]{1,80}')
 KINDS = {'study', 'routine', 'eye', 'rest'}
-DEFAULTS = dict(start='17:00', deadline='20:30', game=10, exercise=0,
+DEFAULTS = dict(deadline='20:30', game=10, exercise=0,
                 chinese=30, math=20, english=20, simple=15, dinner=45, bath=15, extraTasks=[])
 MINUTE_DEFAULTS = ('game', 'exercise', 'chinese', 'math', 'english', 'simple')
 DINNER_ID = 'fixed-dinner'
@@ -65,12 +65,10 @@ def integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
-def times(body):
-    start, deadline = body.get('start'), body.get('deadline')
-    validate(all(isinstance(value, str) and CLOCK.fullmatch(value) for value in (start, deadline)),
-             '请填写开始和截止时间。')
-    validate(start < deadline, '截止时间要晚于开始时间。')
-    return {'start': start, 'deadline': deadline}
+def deadline_settings(body):
+    deadline = body.get('deadline')
+    validate(isinstance(deadline, str) and CLOCK.fullmatch(deadline), '请填写有效的结束时间。')
+    return {'deadline': deadline}
 
 
 def timestamp(day, clock):
@@ -103,7 +101,7 @@ def clean_tasks(raw):
 
 
 def daily_defaults(body, previous):
-    result = times(body)
+    result = deadline_settings(body)
     for key in MINUTE_DEFAULTS:
         value = body.get(key)
         validate(integer(value, 0, 720), '分钟数要在 0 到 720 之间。')
@@ -127,7 +125,7 @@ def daily_defaults(body, previous):
 
 
 def new_plan(defaults):
-    return dict(start=defaults['start'], deadline=defaults['deadline'], gameLimit=defaults['game'],
+    return dict(deadline=defaults['deadline'], gameLimit=defaults['game'],
                 format=2, tasks=[], suppressed=[], phase='new', flag=None,
                 startedAt=None, gameStartedAt=None, gameEndsAt=None, gameUsedMs=0)
 
@@ -141,8 +139,13 @@ def check_fixed_tasks(tasks, expected):
     validate(BATH_ID not in fixed or tasks[-1]['id'] == BATH_ID, '洗漱需要排在最后。')
 
 
+def pace_start(plan, day):
+    # In-progress plans from older versions keep their established targets.
+    return timestamp(day, plan['start']) if 'start' in plan else plan['startedAt']
+
+
 def assign_targets(plan, day):
-    cursor = timestamp(day, plan['start'])
+    cursor = pace_start(plan, day)
     for task in plan['tasks']:
         if task['finishedAt'] is not None and task.get('plannedFinishAt') is not None:
             cursor = task['plannedFinishAt']
@@ -215,6 +218,7 @@ class Store:
         if 'game' not in stored_defaults and stored_defaults == dict(start='16:30', deadline='21:30'):
             stored_defaults = {}
         self.data['defaults'] = {**DEFAULTS, **stored_defaults}
+        self.data['defaults'].pop('start', None)
 
     def write(self, data):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -239,7 +243,7 @@ class Store:
             plan['phase'] = 'done'
             self.commit(plan, day)
         return dict(day=day, now=now, revision=self.data['revision'], defaults=self.data['defaults'],
-                    startAt=timestamp(day, plan['start']), deadlineAt=timestamp(day, plan['deadline']),
+                    startAt=pace_start(plan, day), deadlineAt=timestamp(day, plan['deadline']),
                     rewardAmounts=REWARD_AMOUNTS, canChooseRoutines=True, plan=plan)
 
     def action(self, body, state):
@@ -253,7 +257,7 @@ class Store:
         is_course = plan.get('format') == 2
         if action == 'setup':
             validate(phase in {'new', 'draft'}, '今晚已经开始。')
-            settings = times(body)
+            settings = deadline_settings(body)
             limit = body.get('gameLimit')
             validate(integer(limit, 0, 720), '游戏时间请输入 0 到 720 分钟。')
             routines = {DINNER_ID: body.get('includeDinner', True), BATH_ID: body.get('includeBath', True)}
@@ -267,11 +271,10 @@ class Store:
             plan.update(**settings, phase='draft', tasks=tasks, gameLimit=limit)
             if previous:
                 plan['previousDraft'] = previous
-            assign_targets(plan, day)
         elif action == 'save':
             validate(phase in {'draft', 'active'} and plan['gameStartedAt'] is None and not plan.get('flag'),
                      '今晚的任务已经完成。')
-            settings = times(body)
+            settings = deadline_settings(body)
             limit = body.get('gameLimit')
             validate(integer(limit, 0, 720), '游戏上限请输入 0 到 720 分钟。')
             tasks = clean_tasks(body.get('tasks'))
@@ -292,7 +295,7 @@ class Store:
                 expected = {task['id'] for task in plan['tasks'] if task['id'] in FIXED_TASKS}
                 check_fixed_tasks(tasks, expected)
             plan.update(**settings, tasks=tasks, gameLimit=limit, suppressed=suppressed)
-            if is_course:
+            if is_course and phase == 'active':
                 assign_targets(plan, day)
             if phase == 'active' and not current:
                 start_next(plan, now)
@@ -302,6 +305,7 @@ class Store:
             defaults = daily_defaults(body, state['defaults'])
         elif action == 'start':
             validate(phase == 'draft' and (remaining or is_course), '请先添加今晚要做的事。')
+            plan.pop('start', None)
             plan.update(phase='active', startedAt=now)
             if is_course:
                 assign_targets(plan, day)
