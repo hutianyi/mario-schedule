@@ -44,6 +44,7 @@ FILES = {
     '/star.mp3': ('star.mp3', 'audio/mpeg'),
     '/flagpole.wav': ('flagpole.wav', 'audio/wav'),
     '/smb_stage_clear.wav': ('smb_stage_clear.wav', 'audio/wav'),
+    '/smb_world_clear.wav': ('smb_world_clear.wav', 'audio/wav'),
     '/icon.png': ('icon.png', 'image/png'),
     '/favicon.ico': ('favicon.ico', 'image/vnd.microsoft.icon'),
     '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'),
@@ -184,7 +185,8 @@ def can_start_game(plan, day, now):
 
 def should_close_day(plan, day, now):
     return (plan['phase'] == 'active' and not pending(plan) and not awaiting_reward(plan) and
-            (plan['gameStartedAt'] is not None or not can_start_game(plan, day, now)))
+            (plan['gameStartedAt'] is not None or
+             (not plan.get('flag') and not can_start_game(plan, day, now))))
 
 
 def finish_game(plan, now):

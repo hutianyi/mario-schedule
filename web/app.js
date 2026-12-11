@@ -37,6 +37,9 @@ let settingsOpen = false;
 let effect;
 let taskAudio;
 const taskSoundBuffers = new Map();
+const celebrationSounds = ['/smb_stage_clear.wav', '/smb_world_clear.wav'];
+let flagRenderTimer;
+let playingFlagSound = false;
 let playingStar;
 let resumed = false;
 let lastPaint = 0;
@@ -190,8 +193,10 @@ async function prepareTaskAudio() {
   if (!Audio) return false;
   try {
     taskAudio ??= new Audio();
-    await taskAudio.resume();
-    return true;
+    const resume = taskAudio.resume();
+    const timeout = AbortSignal.timeout(2000);
+    await Promise.race([resume, new Promise(resolve => timeout.addEventListener('abort', resolve, { once: true }))]);
+    return taskAudio.state === 'running';
   } catch {
     // Audio can be blocked by the browser. The completion still works.
     return false;
@@ -200,7 +205,7 @@ async function prepareTaskAudio() {
 
 function loadTaskSound(file) {
   if (!taskSoundBuffers.has(file)) {
-    const buffer = fetch(file).then(response => {
+    const buffer = fetch(file, { signal: AbortSignal.timeout(5000) }).then(response => {
       if (!response.ok) throw new Error('任务音效加载失败');
       return response.arrayBuffer();
     }).then(bytes => taskAudio.decodeAudioData(bytes)).catch(() => {
@@ -219,18 +224,40 @@ function playTaskSound(buffer, when, duration = buffer.duration) {
   return source;
 }
 
-async function cueFlagSounds(audioReady, day, completion) {
+async function cueFlagSound(audioReady, day, completion) {
   if (!taskAudio) return;
-  const [ready, flagpole, stageClear] = await Promise.all([
-    audioReady, loadTaskSound('/flagpole.wav'), loadTaskSound('/smb_stage_clear.wav')
-  ]);
-  if (!ready || document.hidden || state.day !== day || taskAudio.state !== 'running') return;
+  const [ready, flagpole] = await Promise.all([audioReady, loadTaskSound('/flagpole.wav')]);
+  if (!ready || !flagpole || document.hidden || state.day !== day || taskAudio.state !== 'running') return;
 
   const climbEnds = completion && !matchMedia('(prefers-reduced-motion: reduce)').matches
     ? completion.since + FLAG_CLIMB_END : 0;
   const flagStart = taskAudio.currentTime + Math.max(0, climbEnds - performance.now()) / 1000;
-  if (flagpole) playTaskSound(flagpole, flagStart);
-  if (stageClear) playTaskSound(stageClear, flagStart + (flagpole?.duration ?? 0));
+  await new Promise(resolve => {
+    const source = playTaskSound(flagpole, flagStart);
+    const stopIfInterrupted = () => {
+      if (taskAudio.state !== 'running') {
+        source.stop();
+        finish();
+      }
+    };
+    function finish() {
+      taskAudio.removeEventListener('statechange', stopIfInterrupted);
+      resolve();
+    }
+    source.onended = finish;
+    taskAudio.addEventListener('statechange', stopIfInterrupted);
+  });
+}
+
+async function playCelebrationSound(day, ready) {
+  if (!taskAudio || document.hidden) return;
+  const [sounds, audioReady] = await Promise.all([
+    Promise.all(celebrationSounds.map(loadTaskSound)), ready
+  ]);
+  const available = sounds.filter(Boolean);
+  if (!audioReady || !available.length || document.hidden || state.day !== day || taskAudio.state !== 'running') return;
+  const buffer = available[Math.floor(Math.random() * available.length)];
+  playTaskSound(buffer, taskAudio.currentTime);
 }
 
 async function cueCompletionSounds(taskId, audioReady) {
@@ -239,7 +266,13 @@ async function cueCompletionSounds(taskId, audioReady) {
   const task = plan.tasks.find(item => item.id === taskId);
   if (plan.flag && task?.finishedAt === plan.flag.at && !remainingTasks(plan).length) {
     playingStar?.stop();
-    await cueFlagSounds(audioReady, day, completion?.id === taskId ? completion : undefined);
+    playingFlagSound = true;
+    try {
+      await cueFlagSound(audioReady, day, completion?.id === taskId ? completion : undefined);
+    } finally {
+      playingFlagSound = false;
+      if (state.day === day) render();
+    }
     return;
   }
   const pace = runnerPace(state, now);
@@ -285,22 +318,27 @@ async function cueCompletionSounds(taskId, audioReady) {
 }
 
 async function perform(action, fields = {}) {
-  if (busy) return;
+  const closesDay = action === 'gameStart' || action === 'finish';
+  if (busy || ((closesDay || action === 'reward') && (playingFlagSound || flagAnimationRemaining()))) return;
   busy = true;
-  const audioReady = action === 'complete' ? prepareTaskAudio() : undefined;
+  const audioReady = action === 'complete' || closesDay ? prepareTaskAudio() : undefined;
+  if (taskAudio && (closesDay || (action === 'complete' && remainingTasks(state.plan).length === 1))) {
+    celebrationSounds.forEach(file => void loadTaskSound(file));
+  }
   try {
     if (dirty || request) {
       if (!await flush()) return;
     }
     accept(await send({ action, ...fields }));
-    if (audioReady) void cueCompletionSounds(fields.id, audioReady);
+    if (action === 'complete') void cueCompletionSounds(fields.id, audioReady);
     if (action === 'setup') wizard = undefined;
     if (action === 'save' || action === 'defaults') settingsOpen = false;
     if (action === 'start' || action === 'finish') editing = false;
     draft = undefined;
     announce('');
     render();
-    if (action === 'gameStart' || action === 'reward' || (action === 'complete' && state.plan.phase === 'done')) {
+    if (closesDay && app.querySelector('.celebration')) void playCelebrationSound(state.day, audioReady);
+    if (closesDay || action === 'reward' || (action === 'complete' && state.plan.phase === 'done')) {
       app.querySelector('[data-finish-heading]')?.focus();
     }
     return true;
@@ -488,7 +526,7 @@ function rewardTicket(flag) {
     <p>给爸爸妈妈看，就可以兑换奖励。</p></div>`;
 }
 
-function live() {
+function live(waitingForFlag) {
   const plan = state.plan;
   const tasks = remainingTasks(plan);
   const completed = plan.tasks.filter(task => task.finishedAt !== null);
@@ -509,8 +547,9 @@ function live() {
   } else if (awaitingReward) {
     hero = '<h2>登上旗杆顶端！</h2>';
   } else {
-    hero = `<h2 class="game-invitation-heading" tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : '去玩游戏吧！'}</h2>${ticket}
-      <div class="form-actions" data-game-invitation><button class="primary big" data-action="gameStart">开始游戏</button></div>`;
+    const canPlay = forecast(state, currentTime()).game > 0;
+    hero = `<h2 class="game-invitation-heading" tabindex="-1" data-finish-heading>${ticket ? '奖励到手！' : canPlay ? '去玩游戏吧！' : '今天的任务都做完啦！'}</h2>${ticket}
+      <div class="form-actions" data-game-invitation><button class="primary big" data-action="${canPlay ? 'gameStart' : 'finish'}"${waitingForFlag ? ' disabled' : ''}>${canPlay ? '开始游戏' : '完成今天'}</button></div>`;
   }
   const allowRest = !done && current && !lockedBath(current) && !['eye', 'rest'].includes(current.kind);
   const movable = tasks.slice(1).filter(task => !lockedBath(task)).length > 1;
@@ -519,7 +558,7 @@ function live() {
     complete: true, latest: recentEffect()?.id === task.id
   })).join('')}</ol>`;
   return `${header(locked ? '' : '<button class="secondary" data-action="edit">编辑任务</button>')}
-  ${done ? heroPanel : ''}
+  ${done && !waitingForFlag ? heroPanel : ''}
   ${coursePanel()}
   ${done ? '' : heroPanel}
   ${allowRest ? '<button class="secondary rest-button" data-action="rest">先休息 · 5 分钟</button>' : ''}
@@ -538,24 +577,24 @@ function recentEffect() {
   return effect && performance.now() - effect.since < duration ? effect : undefined;
 }
 
-function openRewardDialog() {
-  const dialog = document.querySelector('#reward-dialog');
-  if (!dialog) return;
-  const delay = matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? 0 : Math.max(0, (recentEffect()?.since ?? -Infinity) + FLAG_DURATION - performance.now());
-  setTimeout(() => {
-    if (dialog.isConnected && !dialog.open) dialog.showModal();
-  }, delay);
+function flagAnimationRemaining() {
+  const completion = state.plan.flag && recentEffect();
+  return completion && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? Math.max(0, completion.since + FLAG_DURATION - performance.now()) : 0;
 }
 
 function render() {
   endSort(false);
+  clearTimeout(flagRenderTimer);
+  const flagDelay = flagAnimationRemaining();
+  const waitingForFlag = playingFlagSound || flagDelay > 0;
   app.setAttribute('aria-busy', 'false');
   app.innerHTML = settingsOpen ? settingsPage() :
-    wizard || state.plan.phase === 'new' ? wizardPage() : editView() ? editor() : live();
+    wizard || state.plan.phase === 'new' ? wizardPage() : editView() ? editor() : live(waitingForFlag);
+  if (flagDelay) flagRenderTimer = setTimeout(render, flagDelay);
   updateClock();
   paintCourse(performance.now());
-  openRewardDialog();
+  if (!waitingForFlag) document.querySelector('#reward-dialog')?.showModal();
 }
 
 function updateScheduleAlert(plan, result) {
@@ -602,11 +641,11 @@ function updateClock() {
   set('[data-goal]', `截止 ${view.plan.deadline}`);
   const [current] = remainingTasks(plan);
   if (current) set('[data-elapsed]', `已用 ${duration(actualMs(current, now))} · 预计 ${current.minutes} 分钟`);
-  const invitation = app.querySelector('[data-game-invitation]');
-  if (invitation && result.game <= 0) {
-    invitation.hidden = true;
+  const gameButton = app.querySelector('[data-game-invitation] [data-action="gameStart"]');
+  if (gameButton && result.game <= 0) {
+    gameButton.dataset.action = 'finish';
+    gameButton.textContent = '完成今天';
     if (!plan.flag?.choice) set('[data-finish-heading]', '今天的任务都做完啦！');
-    void refresh();
   }
 }
 

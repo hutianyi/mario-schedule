@@ -81,7 +81,7 @@ function render() {
   const completed = total - remaining.length;
   const first = remaining[0];
   const following = remaining[1];
-  const celebrating = plan.phase === 'done' || (plan.phase === 'active' && !first);
+  const celebrating = plan.phase === 'done' || (plan.phase === 'active' && !first && !plan.flag);
   const flagRemaining = celebrating && plan.flag && effect && !matchMedia('(prefers-reduced-motion: reduce)').matches
     ? effect.since + FLAG_DURATION - performance.now() : 0;
   const playingFlag = flagRemaining > 0;
@@ -104,7 +104,7 @@ function render() {
   write(phase, label);
   write(current, title);
   celebration.hidden = !celebrating || playingFlag;
-  tasksPanel.hidden = celebrating;
+  tasksPanel.hidden = celebrating || (plan.phase === 'active' && !first);
   nextPanel.hidden = !nextTask;
   tasksPanel.classList.toggle('single-task', !nextTask);
   if (nextTask) write(next, nextTask.name + ' · ' + nextTask.minutes + ' 分钟');
