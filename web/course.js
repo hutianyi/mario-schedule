@@ -1,4 +1,4 @@
-import { actualMs, HIT_DURATION, isBreak, MINUTE } from './schedule.js';
+import { actualMs, completionFeedback, FLAG_CLIMB_END, FLAG_DURATION, HIT_DURATION, HIT_IMPACT, isBreak, MINUTE } from './schedule.js';
 
 const runner = [
   '.....IIIIII.....',
@@ -24,10 +24,33 @@ const boots = [
 ];
 const jumpBoots = ['...ITI..TTI.....', '..IBBI..IBBI....', '..III...IIII....', '................'];
 const runnerHeight = runner.length + boots[0].length;
-const star = ['....X....', '....X....', '...XXX...', 'XXXXXXXXX', '.XXXXXXX.',
-  '..XXXXX..', '..XXXXX..', '.XXX.XXX.', '.X.....X.'];
+// Starman.gif shares one silhouette across its four 100 ms color frames.
+const starman = [
+  '......AA......', '......AA......', '.....AAAA.....', '.....AAAA.....',
+  '....AAAAAA....', 'AAAAAAAAAAAAAA', 'AAAAABAABAAAAA', '.AAAABAABAAAA.',
+  '..AAABAABAAA..', '...AAAAAAAA...', '...AAAAAAAA...', '..AAAAAAAAAA..',
+  '..AAAAAAAAAA..', '..AAAA..AAAA..', '.AAA......AAA.', '.AA........AA.'
+];
+const starmanFrames = [
+  { A: '#fc9838', B: '#d82800' },
+  { A: '#c84c0c', B: '#000000' },
+  { A: '#d82800', B: '#fcd8a8' },
+  { A: '#fc9838', B: '#00a800' }
+];
 const smallStar = ['...X...', '...X...', 'XXXXXXX', '.XXXXX.', '..XXX..', '.XX.XX.', '.X...X.'];
 const smallStarOffsets = [[6, -8], [-15, -7], [9, 10], [-15, 10]];
+const flagStar = ['...R...', '...R...', 'RRRRRRR', '.RRRRR.', '..RRR..', '.RR.RR.', '.R...R.'];
+const flagStarColors = { R: '#ac2b1d' };
+const flagFaceWidth = flagStar[0].length + 4;
+const flagFaceHeight = flagStar.length + 2;
+// The supplied Coin.png artwork, sampled onto its original pixel grid.
+const coin = [
+  '..GGGGII..', '.GGGGGGII.', '.GGSSGGII.',
+  'GGSGGIGGII', 'GGSGGIGGII', 'GGSGGIGGII', 'GGSGGIGGII',
+  'GGSGGIGGII', 'GGSGGIGGII', 'GGSGGIGGII', 'GGSGGIGGII',
+  '.GGIIGGII.', '.GGGGGGII.', '..GGGGII..'
+];
+const coinColors = { G: '#e2911e', S: '#914100', I: '#000000' };
 const sweatDrop = ['..D..', '.DWD.', '.DWW.', 'DWBCD', 'DBBCD', '.DDD.'];
 const sweatColors = { D: '#275178', B: '#66d6f5', C: '#a8efff', W: '#effdff' };
 const colors = {
@@ -44,6 +67,18 @@ const starPalettes = [
 ];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+export function waitForBrickImpact(since, lastPaint, isCurrent) {
+  if (reducedMotion.matches) return Promise.resolve(isCurrent());
+  return new Promise(resolve => {
+    function check() {
+      if (!isCurrent()) resolve(false);
+      else if (lastPaint() >= since + HIT_IMPACT) resolve(true);
+      else requestAnimationFrame(check);
+    }
+    check();
+  });
+}
+
 function fill(ctx, color, x, y, width, height) {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(width), Math.round(height));
@@ -53,6 +88,15 @@ function pixels(ctx, matrix, x, y, palette) {
   matrix.forEach((line, row) => [...line].forEach((pixel, col) => {
     if (palette[pixel]) fill(ctx, palette[pixel], x + col, y + row, 1, 1);
   }));
+}
+
+function drawCoin(ctx, x, brickTop, elapsed) {
+  const rise = 1 - Math.pow(1 - Math.min(1, elapsed / 340), 3);
+  const y = Math.round(brickTop - 4 - (brickTop - 5) * rise);
+  ctx.save();
+  ctx.globalAlpha = 1 - Math.max(0, (elapsed - 440) / 250);
+  pixels(ctx, coin.slice(0, brickTop - y), x - 5, y, coinColors);
+  ctx.restore();
 }
 
 function drawSweat(ctx, x, y, frame) {
@@ -112,7 +156,7 @@ function drawBrick(ctx, x, y, complete) {
 
 export function drawCourse(canvas, plan, now, effect, frame, pace) {
   const width = Math.max(112, Math.round(canvas.clientWidth / 3));
-  const height = 52;
+  const height = 58;
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext('2d');
@@ -135,55 +179,57 @@ export function drawCourse(canvas, plan, now, effect, frame, pace) {
     x += (current.x - x) * ratio;
   }
   const flag = plan.flag;
-  const flagY = { top: 7, middle: 16, low: 25 }[flag?.tier] ?? 7;
+  const age = effect ? frame - effect.since : Infinity;
+  const latest = finished[finished.length - 1];
+  const hit = age < (flag ? FLAG_DURATION : HIT_DURATION) && effect.id === latest?.task.id &&
+    (plan.phase === 'active' || (plan.phase === 'done' && flag)) &&
+    plan.gameStartedAt == null && !reducedMotion.matches
+    ? points.indexOf(latest) : -1;
+  const slideStart = FLAG_CLIMB_END + 180;
+  const slideEnd = FLAG_DURATION - 160;
+  const slide = hit < 0 ? 1 : Math.min(1, Math.max(0, (age - slideStart) / (slideEnd - slideStart)));
+  const raisedFlagY = { top: 7, middle: 16, low: 25 }[flag?.tier] ?? 7;
+  const loweredFlagY = ground - flagFaceHeight - 2;
+  const flagY = flag ? raisedFlagY + (loweredFlagY - raisedFlagY) * slide : raisedFlagY;
   fill(ctx, '#385072', flagX - 1, 6, 3, ground - 6);
   fill(ctx, '#ebeff4', flagX, 6, 1, ground - 6);
   fill(ctx, '#ead9fa', flagX - 1, 4, 3, 2);
-  fill(ctx, flag ? '#ffd468' : '#aa90e0', flagX + 1, flagY, 7, 4);
-  fill(ctx, flag ? '#ffd468' : '#aa90e0', flagX + 1, flagY + 4, 4, 2);
+  fill(ctx, '#fffeff', flagX + 1, flagY, flagFaceWidth, flagFaceHeight);
+  pixels(ctx, flagStar, flagX + 3, flagY + 1, flagStarColors);
   fill(ctx, '#b0d6c6', flagX - 3, ground - 2, 7, 2);
 
-  const age = effect ? frame - effect.since : Infinity;
-  const latest = finished[finished.length - 1];
-  const hit = age < HIT_DURATION && effect.id === latest?.task.id &&
-    plan.phase === 'active' && plan.gameStartedAt == null && !reducedMotion.matches
-    ? points.indexOf(latest) : -1;
   const hitTask = points[hit]?.task;
-  const feedback = !hitTask || flag ? null : hitTask.id === pace.starId ? 'star' :
-    hitTask.elapsedMs - hitTask.minutes * MINUTE >= 5 * MINUTE ? 'brick' : 'coin';
+  const feedback = completionFeedback(plan, hitTask, pace);
   for (const [index, point] of points.entries()) {
-    if (index !== hit || age < 390 || feedback !== 'brick') {
-      drawBrick(ctx, point.x, ground - 31 - (index === hit && age >= 365 && age < 510 ? 2 : 0), point.task.finishedAt !== null && (index !== hit || age >= 390));
+    const impacted = index === hit && age >= HIT_IMPACT;
+    const brickTop = ground - 31 - (impacted && age < 510 ? 2 : 0);
+    if (impacted && feedback === 'coin' && age < HIT_IMPACT + 690) {
+      drawCoin(ctx, point.x, brickTop, age - HIT_IMPACT);
     }
+    drawBrick(ctx, point.x, brickTop, point.task.finishedAt !== null && (index !== hit || impacted));
   }
   let lift = 0;
   if (flag) {
     x = flagX - 7;
-    lift = Math.max(0, ground - runnerHeight - flagY);
-    if (hit >= 0) lift *= Math.min(1, Math.max(0, (age - 390) / 610));
+    const climb = Math.min(1, Math.max(0, (age - HIT_IMPACT) / (FLAG_CLIMB_END - HIT_IMPACT)));
+    lift = Math.max(0, ground - runnerHeight - raisedFlagY) * climb * (1 - slide);
   }
   let jumping = false;
   if (hit >= 0) {
     const point = points[hit];
     const landing = flag ? flagX - 7 : point.x;
     const from = points[hit - 1]?.x ?? left;
-    const enter = Math.min(1, age / 390);
-    const leave = Math.min(1, Math.max(0, (age - 610) / 520));
+    const enter = Math.min(1, age / HIT_IMPACT);
+    const leave = Math.min(1, Math.max(0, (age - 610) / (FLAG_CLIMB_END - 610)));
     x = from + (point.x - from) * (.72 + .28 * enter) + (landing - point.x) * leave;
     const jump = Math.min(1, Math.max(0, (age - 198) / 380));
     lift += Math.sin(Math.PI * jump) * 8;
     jumping = jump > 0 && jump < 1;
-    if (age >= 390 && age < 1080) {
-      const y = Math.max(1, ground - 32 - (age - 390) / 36);
-      if (feedback === 'star') pixels(ctx, star, point.x - 4, y - 5, { X: '#fff2a0' });
-      if (feedback === 'coin') {
-        fill(ctx, '#ffca4e', point.x - 2, y - 4, 5, 5);
-        fill(ctx, '#fff1a8', point.x, y - 3, 1, 3);
-      }
-      if (feedback === 'brick') {
-        fill(ctx, '#ffc766', point.x - 4 - (age - 390) / 90, y + 2, 2, 2);
-        fill(ctx, '#ffc766', point.x + 4 + (age - 390) / 90, y + 5, 2, 2);
-      }
+    if (feedback === 'star' && age >= HIT_IMPACT && age < HIT_IMPACT + 690) {
+      const elapsed = age - HIT_IMPACT;
+      const y = Math.max(0, ground - 43 - elapsed / 36);
+      const palette = starmanFrames[Math.floor(elapsed / 100) % starmanFrames.length];
+      pixels(ctx, starman, point.x - 7, y, palette);
     }
   }
   const behind = pace.tone === 'behind';

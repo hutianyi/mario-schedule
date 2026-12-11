@@ -1,5 +1,9 @@
 export const MINUTE = 60_000;
 export const HIT_DURATION = 1250;
+export const HIT_IMPACT = 390;
+export const HURRY_SOUND_DELAY = 300;
+export const FLAG_CLIMB_END = 1130;
+export const FLAG_DURATION = 2250;
 export const STAR_DURATION = 10_000;
 
 const AHEAD = 5 * MINUTE;
@@ -180,6 +184,12 @@ export function runnerPace(state, now, result = forecast(state, now)) {
   // All screens use the completion time, including screens that learned about it on their next poll.
   const starAge = tone !== 'behind' && age >= 0 && age < STAR_DURATION ? age : null;
   return { tone, target, estimatedFinish, starAge, starId: starAge == null ? null : star.id };
+}
+
+export function completionFeedback(plan, task, pace) {
+  if (!task || plan.flag) return null;
+  if (task.id === pace.starId) return 'star';
+  return task.elapsedMs - task.minutes * MINUTE >= 5 * MINUTE ? 'brick' : 'coin';
 }
 
 export function newCompletion(previous, next, frame) {

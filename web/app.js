@@ -1,5 +1,5 @@
-import { MINUTE, HIT_DURATION, DINNER, BATH, actualMs, buildPlan, forecast, gameGoalNotice, isBreak, newCompletion, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
-import { drawCourse } from './course.js';
+import { MINUTE, HIT_DURATION, HURRY_SOUND_DELAY, FLAG_CLIMB_END, FLAG_DURATION, STAR_DURATION, DINNER, BATH, actualMs, buildPlan, completionFeedback, forecast, gameGoalNotice, isBreak, newCompletion, planSteps, remainingTasks, runnerPace, withEyeBreaks } from './schedule.js';
+import { drawCourse, waitForBrickImpact } from './course.js';
 
 const presets = [
   ['语文', 'study', 30], ['数学', 'study', 20], ['英语', 'study', 20],
@@ -35,6 +35,9 @@ let customOpen = false;
 let wizard;
 let settingsOpen = false;
 let effect;
+let taskAudio;
+const taskSoundBuffers = new Map();
+let playingStar;
 let resumed = false;
 let lastPaint = 0;
 let draftConflictDay;
@@ -182,14 +185,115 @@ async function flush() {
   return request;
 }
 
+async function prepareTaskAudio() {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return false;
+  try {
+    taskAudio ??= new Audio();
+    await taskAudio.resume();
+    return true;
+  } catch {
+    // Audio can be blocked by the browser. The completion still works.
+    return false;
+  }
+}
+
+function loadTaskSound(file) {
+  if (!taskSoundBuffers.has(file)) {
+    const buffer = fetch(file).then(response => {
+      if (!response.ok) throw new Error('任务音效加载失败');
+      return response.arrayBuffer();
+    }).then(bytes => taskAudio.decodeAudioData(bytes)).catch(() => {
+      taskSoundBuffers.delete(file);
+    });
+    taskSoundBuffers.set(file, buffer);
+  }
+  return taskSoundBuffers.get(file);
+}
+
+function playTaskSound(buffer, when, duration = buffer.duration) {
+  const source = taskAudio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(taskAudio.destination);
+  source.start(when, 0, duration);
+  return source;
+}
+
+async function cueFlagSounds(audioReady, day, completion) {
+  if (!taskAudio) return;
+  const [ready, flagpole, stageClear] = await Promise.all([
+    audioReady, loadTaskSound('/flagpole.wav'), loadTaskSound('/smb_stage_clear.wav')
+  ]);
+  if (!ready || document.hidden || state.day !== day || taskAudio.state !== 'running') return;
+
+  const climbEnds = completion && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? completion.since + FLAG_CLIMB_END : 0;
+  const flagStart = taskAudio.currentTime + Math.max(0, climbEnds - performance.now()) / 1000;
+  if (flagpole) playTaskSound(flagpole, flagStart);
+  if (stageClear) playTaskSound(stageClear, flagStart + (flagpole?.duration ?? 0));
+}
+
+async function cueCompletionSounds(taskId, audioReady) {
+  const completion = recentEffect();
+  const { day, plan, now } = state;
+  const task = plan.tasks.find(item => item.id === taskId);
+  if (plan.flag && task?.finishedAt === plan.flag.at && !remainingTasks(plan).length) {
+    playingStar?.stop();
+    await cueFlagSounds(audioReady, day, completion?.id === taskId ? completion : undefined);
+    return;
+  }
+  const pace = runnerPace(state, now);
+  const feedback = plan.phase === 'active' && completion?.id === taskId
+    ? completionFeedback(plan, task, pace) : null;
+  const hurry = pace.tone === 'behind';
+  if (hurry || plan.flag || plan.phase !== 'active') playingStar?.stop();
+  const hitSoundFile = { coin: '/coin.wav', star: '/star.mp3' }[feedback];
+  if ((!hitSoundFile && !hurry) || !taskAudio) return;
+
+  const hitSound = hitSoundFile ? loadTaskSound(hitSoundFile) : undefined;
+  const hurrySound = hurry ? loadTaskSound('/hurryup.wav') : undefined;
+  const impactPainted = completion?.id === taskId
+    ? waitForBrickImpact(completion.since, () => lastPaint, () => !document.hidden && recentEffect() === completion)
+    : true;
+  if (!await audioReady || !await impactPainted) return;
+
+  const canPlay = () => !document.hidden && state.day === day && taskAudio.state === 'running';
+  const hurryStart = taskAudio.currentTime + HURRY_SOUND_DELAY / 1000;
+  let hitSoundEnd = 0;
+  const hitBuffer = await hitSound;
+  if (hitBuffer && canPlay() && recentEffect() === completion) {
+    const hitStart = taskAudio.currentTime;
+    if (feedback === 'star') {
+      const secondsOfStar = (task.finishedAt + STAR_DURATION - currentTime()) / 1000;
+      if (secondsOfStar > 0) {
+        playingStar?.stop(hitStart);
+        const source = playTaskSound(hitBuffer, hitStart, Math.min(hitBuffer.duration, secondsOfStar));
+        playingStar = source;
+        source.onended = () => {
+          if (playingStar === source) playingStar = undefined;
+        };
+      }
+    } else {
+      playTaskSound(hitBuffer, hitStart);
+      hitSoundEnd = hitStart + hitBuffer.duration;
+    }
+  }
+  const hurryBuffer = await hurrySound;
+  if (hurryBuffer && canPlay()) {
+    playTaskSound(hurryBuffer, Math.max(hurryStart, hitSoundEnd, taskAudio.currentTime));
+  }
+}
+
 async function perform(action, fields = {}) {
   if (busy) return;
   busy = true;
+  const audioReady = action === 'complete' ? prepareTaskAudio() : undefined;
   try {
     if (dirty || request) {
       if (!await flush()) return;
     }
     accept(await send({ action, ...fields }));
+    if (audioReady) void cueCompletionSounds(fields.id, audioReady);
     if (action === 'setup') wizard = undefined;
     if (action === 'save' || action === 'defaults') settingsOpen = false;
     if (action === 'start' || action === 'finish') editing = false;
@@ -430,14 +534,15 @@ function live() {
 }
 
 function recentEffect() {
-  return effect && performance.now() - effect.since < HIT_DURATION ? effect : undefined;
+  const duration = state?.plan.flag ? FLAG_DURATION : HIT_DURATION;
+  return effect && performance.now() - effect.since < duration ? effect : undefined;
 }
 
 function openRewardDialog() {
   const dialog = document.querySelector('#reward-dialog');
   if (!dialog) return;
   const delay = matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? 0 : Math.max(0, HIT_DURATION - (performance.now() - (recentEffect()?.since ?? -2000)));
+    ? 0 : Math.max(0, (recentEffect()?.since ?? -Infinity) + FLAG_DURATION - performance.now());
   setTimeout(() => {
     if (dialog.isConnected && !dialog.open) dialog.showModal();
   }, delay);

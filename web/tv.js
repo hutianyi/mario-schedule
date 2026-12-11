@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
+import { FLAG_DURATION, HIT_DURATION, forecast, gameGoalNotice, newCompletion, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -24,6 +24,7 @@ let snapshot;
 let clockOffset = 0;
 let request;
 let retry;
+let flagCelebrationTimer;
 let online = false;
 let timedTask;
 let effect;
@@ -62,7 +63,8 @@ function updateClock() {
 }
 
 function animateCourse(frame) {
-  const recent = effect && frame - effect.since < HIT_DURATION;
+  const duration = snapshot?.plan.flag ? FLAG_DURATION : HIT_DURATION;
+  const recent = effect && frame - effect.since < duration;
   if (online && !document.hidden && !coursePanel.hidden && frame - lastPaint >= (recent ? 25 : 125)) {
     const now = currentTime();
     drawCourse(course, snapshot.plan, now, recent ? effect : undefined, frame, runnerPace(snapshot, now));
@@ -72,6 +74,7 @@ function animateCourse(frame) {
 }
 
 function render() {
+  clearTimeout(flagCelebrationTimer);
   const plan = snapshot.plan;
   const remaining = plan.tasks.filter(task => task.finishedAt == null);
   const total = plan.tasks.length;
@@ -79,6 +82,10 @@ function render() {
   const first = remaining[0];
   const following = remaining[1];
   const celebrating = plan.phase === 'done' || (plan.phase === 'active' && !first);
+  const flagRemaining = celebrating && plan.flag && effect && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? effect.since + FLAG_DURATION - performance.now() : 0;
+  const playingFlag = flagRemaining > 0;
+  if (playingFlag) flagCelebrationTimer = setTimeout(render, flagRemaining);
   let label = '今晚安排';
   let title = '今晚还没排计划';
   let nextTask;
@@ -96,13 +103,13 @@ function render() {
 
   write(phase, label);
   write(current, title);
-  celebration.hidden = !celebrating;
+  celebration.hidden = !celebrating || playingFlag;
   tasksPanel.hidden = celebrating;
   nextPanel.hidden = !nextTask;
   tasksPanel.classList.toggle('single-task', !nextTask);
   if (nextTask) write(next, nextTask.name + ' · ' + nextTask.minutes + ' 分钟');
   write(count, completed + ' / ' + total + ' 项');
-  coursePanel.hidden = celebrating || plan.phase === 'new';
+  coursePanel.hidden = (celebrating && !playingFlag) || plan.phase === 'new';
   goal.hidden = plan.format === 2;
   if (!goal.hidden) write(goal, '截止 ' + plan.deadline);
   day.dateTime = snapshot.day;
