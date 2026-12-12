@@ -1,34 +1,33 @@
 # Mario Schedule
 
-Mario Schedule 是给孩子用的家庭晚间计划网页。家长和孩子可以在 Mac 或 iPad 上一起排任务、估时间，看像素小跑者一路走到旗杆。两台设备通过家里的网络共享同一份进度。
+Plan a child's evening routine on a Mac or iPad. Mario Schedule is a local-first web app that turns chores, dinner, and playtime into a shared plan with a pixel runner, live time estimates, and a finish flag. A TV can show the same progress on a read-only dashboard.
 
-当前版本为 **1.8.3**。
+[Releases](https://github.com/hutianyi/mario-schedule/releases) · [Changelog](CHANGELOG.md) · [详细规则](项目说明与开发记录.md) · [MIT License](LICENSE)
 
-## 开始使用
+## Start on your Mac
 
-需要一台装有 Python 3.9 或以上版本的 Mac。网页运行在这台 Mac 上，无需额外的 Python 软件包。
+You need **macOS** and **Python 3.9+**. The server uses the Python standard library.
 
-1. 下载或克隆项目。在 Finder 中双击「启动 Mario Schedule.command」。服务会在后台运行并打开浏览器，可以关闭终端。需要在终端查看运行输出时，也可以在项目目录运行 `python3 server.py --open`。
-2. 在 Mac 上打开 [今晚安排](http://127.0.0.1:8767/)。如果用 iPad，先连到与 Mac 相同的家庭 Wi‑Fi，再用 Safari 打开 `data/server.log` 最近一次启动时显示的局域网地址（端口 `8767`）。
-3. 点「开始计划」，从结束时间开始逐项确认，最后一页勾选今晚要安排的吃饭和洗漱。生成后可以拖动任务、补充自定义任务。排好再点「开始做任务」，系统会记录实际开始时刻。
+1. Download or clone the repository. In Finder, double-click **启动 Mario Schedule.command** to start the background server and open the planner. To keep the startup output in view, run the following in Terminal from the repository folder:
 
-电视连接同一个家庭网络后，在 TV Bro 打开同一个局域网地址，并在末尾加 `/tv`。可以把它保存成书签。看板静音显示同一套像素动画，每 4 秒同步当前任务、已用时间、下一项和完成进度。家长和孩子可在 Mac 或 iPad 上安排和完成任务，音效由操作的设备播放。
+   ```sh
+   python3 server.py --open
+   ```
 
-使用期间，运行服务的 Mac 需要保持开机。重启 Mac 后，再双击一次启动文件即可。网页与数据存储都在家中网络内。服务没有账号登录，适合在可信的家庭局域网使用。
+2. On the host Mac, open [the local planner](http://127.0.0.1:8767/). On an iPad, join the same home Wi‑Fi and open the LAN address from the latest startup entry in `data/server.log` in Safari.
+3. Select **开始计划**. Set the evening end time, confirm the tasks for tonight, then reorder or add tasks. Select **开始做任务** when you're ready to start tracking actual time.
 
-## 这一版有什么
+## Plan and follow the evening
 
-- 吃饭和洗漱默认都勾选。勾选时自动把吃饭插入合适的位置，把洗漱排在游戏之前。做完最后一项直接进入旗杆流程。
-- 可拖动的任务卡、自动建议眼睛放松，以及基于实际完成时间更新的游戏时间和自由时间。
-- 时间有冲突时提示差额，调整到可行后显示绿色确认。
-- Mac、iPad 和电视会提示今晚预计能玩多久。做任务时，只要预计玩不满，小跑者就会冒汗，追回游戏目标后停汗。
-- 像素时间轴、顶砖反馈和旗杆动画。比旗杆目标提前至少 5 分钟时，可选择「游戏时间加 5 分钟」或「零花钱加 2 元」，并向家长展示兑换凭证。
-- 旗杆动画和音效播完后，登顶可先选奖励。有游戏时间时点「开始游戏」，否则点「完成今天」。点击后出现「今天完成啦！」，操作的 Mac 或 iPad 会随机播放一段庆祝音效。游戏和积分奖励由家长管理。
+- Choose which routine tasks to include, drag cards into order, and add your own tasks.
+- See time conflicts before starting and updated estimates for game time and free time as tasks finish.
+- Follow progress on the pixel timeline. The operating device plays the feedback sounds, and the parent manages rewards.
+- On a TV connected to the same network, open the same LAN address with `/tv` appended in TV Bro. The silent dashboard refreshes every four seconds with the current task, elapsed time, next task, and progress.
 
-计划、默认设置和完成记录保存在运行服务的 Mac 上，默认文件是 `data/schedule.json`。该目录按本地数据管理，不随源码分发。
+## Local data and network
 
-详细规则见 [项目说明](项目说明与开发记录.md)，版本变更见 [更新日志](CHANGELOG.md)。
+Keep the host Mac on while using the planner. After restarting the Mac, start the server again. Plans, defaults, and completion records are stored on the host, by default at `data/schedule.json`. The service has no login and is intended for a trusted home network.
 
-## 许可
+## 中文说明
 
-[MIT](LICENSE)
+这是给孩子和家长用的家庭晚间计划网页。Mac 负责运行服务；Mac 和同一家庭 Wi‑Fi 的 iPad 可以安排任务和记录进度，电视则可用 TV Bro 打开同一局域网地址并加上 `/tv` 查看静音看板。界面为中文。完整任务与奖励规则见 [项目说明](项目说明与开发记录.md)，历次更新见 [更新日志](CHANGELOG.md)。
