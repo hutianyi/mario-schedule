@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 MINUTE = 60_000
+UNDO_WINDOW = 15_000
 TIME_ZONE = ZoneInfo("Asia/Shanghai")
 CLOCK = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 TASK_ID = re.compile(r'[a-zA-Z0-9_-]{1,80}')
@@ -194,6 +195,9 @@ def can_start_game(plan, day, now):
 
 
 def should_close_day(plan, day, now):
+    undo = plan.get('undoCompletion')
+    if undo and now < undo['expiresAt']:
+        return False
     return (plan['phase'] == 'active' and not pending(plan) and not awaiting_reward(plan) and
             (plan['gameStartedAt'] is not None or
              (not plan.get('flag') and not can_start_game(plan, day, now))))
@@ -298,6 +302,7 @@ class Store:
             if is_course and phase == 'active':
                 assign_targets(plan, day)
             if phase == 'active' and not current:
+                plan.pop('undoCompletion', None)
                 start_next(plan, now)
             if body.get('saveDefaults') is True:
                 defaults = {**state['defaults'], **settings}
@@ -314,10 +319,30 @@ class Store:
             start_next(plan, now)
         elif action == 'complete':
             validate(phase == 'active' and current and body.get('id') == current['id'], '当前任务已更新。')
+            following = remaining[1] if len(remaining) > 1 else None
+            plan['undoCompletion'] = dict(taskId=current['id'], token=state['revision'] + 1,
+                                          expiresAt=now + UNDO_WINDOW, startedAt=current['startedAt'],
+                                          elapsedMs=current['elapsedMs'],
+                                          nextTaskId=following['id'] if following else None,
+                                          nextStartedAt=following['startedAt'] if following else None,
+                                          nextElapsedMs=following['elapsedMs'] if following else 0)
             current.update(elapsedMs=elapsed(current, now), finishedAt=now)
             if is_course and len(remaining) == 1:
                 reach_flag(plan, day, now)
             start_next(plan, now)
+        elif action == 'undoComplete':
+            undo = plan.get('undoCompletion')
+            validate(phase == 'active' and undo and now < undo['expiresAt'] and body.get('token') == undo['token'],
+                     '这次完成已不能撤销。')
+            task = next(task for task in plan['tasks'] if task['id'] == undo['taskId'])
+            task.update(startedAt=undo['startedAt'], elapsedMs=undo['elapsedMs'], finishedAt=None)
+            following = next((item for item in remaining if item['id'] == undo['nextTaskId']), None)
+            if following:
+                following.update(startedAt=undo['nextStartedAt'], elapsedMs=undo['nextElapsedMs'])
+            if current and current is not following:
+                current['startedAt'] = None
+            plan['flag'] = None
+            del plan['undoCompletion']
         elif action == 'rest':
             validate(phase == 'active' and plan['gameStartedAt'] is None and
                      (not current or current['kind'] not in {'eye', 'rest'}) and
@@ -365,6 +390,8 @@ class Store:
             plan['phase'] = 'done'
         else:
             raise InputError('未识别的操作。')
+        if action in {'reward', 'gameStart', 'finish'}:
+            plan.pop('undoCompletion', None)
         if should_close_day(plan, day, now):
             plan['phase'] = 'done'
         self.commit(plan, day, defaults)

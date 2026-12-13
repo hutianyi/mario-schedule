@@ -117,6 +117,9 @@ input[type="time"] { appearance: none; text-align: start; }
 .game-invitation-heading { text-align: center; }
 [data-game-invitation] { justify-content: center; }
 .elapsed { color: var(--muted); line-height: 1.45; margin-top: 7px; }
+.undo-completion { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; color: var(--muted); }
+.undo-completion span { overflow-wrap: anywhere; }
+.reward-dialog .undo-completion { justify-content: center; }
 .rest-button { margin-top: 9px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .section-head > span, .empty, .planned { color: var(--muted); font-size: .83rem; }

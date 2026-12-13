@@ -22,6 +22,7 @@ You need **macOS** and **Python 3.9+**. The server uses the Python standard libr
 - Choose which routine tasks to include, drag cards into order, and add your own tasks.
 - See time conflicts before starting and updated estimates for game time and free time as tasks finish.
 - Follow progress on the pixel timeline. The operating device plays the feedback sounds, and the parent manages rewards.
+- On Mac or iPad, undo a task completion within 15 seconds, including the final task. The TV dashboard updates to show the restored progress.
 - On a TV connected to the same network, open the same LAN address with `/tv` appended in TV Bro. The silent dashboard refreshes every four seconds with the current task, elapsed time, next task, and progress.
 
 ## Local data and network

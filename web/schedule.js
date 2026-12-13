@@ -195,6 +195,12 @@ export function completionFeedback(plan, task, pace) {
   return task.elapsedMs - task.minutes * MINUTE >= 5 * MINUTE ? 'brick' : 'coin';
 }
 
+export function completionWasUndone(previous, next) {
+  const undo = previous?.plan.undoCompletion;
+  return undo && previous.day === next.day &&
+    next.plan.tasks.some(task => task.id === undo.taskId && task.finishedAt === null);
+}
+
 export function newCourseEffect(previous, next, frame) {
   if (!previous || previous.day !== next.day) return undefined;
   const tasks = next.plan.tasks.filter(task => task.finishedAt != null);

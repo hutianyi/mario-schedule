@@ -1,5 +1,5 @@
 import { drawCourse } from './course.js';
-import { FLAG_DURATION, HIT_DURATION, forecast, gameGoalNotice, newCourseEffect, runnerPace } from './schedule.js';
+import { FLAG_DURATION, HIT_DURATION, completionWasUndone, forecast, gameGoalNotice, newCourseEffect, runnerPace } from './schedule.js';
 
 // Keep the board usable in older Android TV WebViews.
 const byId = id => document.getElementById(id);
@@ -140,7 +140,8 @@ function refresh() {
       disconnected();
       return;
     }
-    if (!online || !snapshot || snapshot.day !== result.day || resumed || document.hidden) effect = undefined;
+    if (!online || !snapshot || snapshot.day !== result.day || resumed || document.hidden ||
+        completionWasUndone(snapshot, result)) effect = undefined;
     else effect = newCourseEffect(snapshot, result, performance.now()) || effect;
     resumed = false;
     snapshot = result;
