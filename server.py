@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,6 +33,8 @@ FIXED_TASKS = {DINNER_ID: '吃饭', BATH_ID: '洗漱'}
 REWARD_AMOUNTS = {'game': 5, 'money': 2}
 FILES = {
     '/': ('index.html', 'text/html; charset=utf-8'),
+    '/history': ('history.html', 'text/html; charset=utf-8'),
+    '/history.js': ('history.js', 'text/javascript; charset=utf-8'),
     '/tv': ('tv.html', 'text/html; charset=utf-8'),
     '/tv/': ('tv.html', 'text/html; charset=utf-8'),
     '/tv.css': ('tv.css', 'text/css; charset=utf-8'),
@@ -250,6 +252,41 @@ class Store:
                     startAt=pace_start(plan, day), deadlineAt=timestamp(day, plan['deadline']),
                     rewardAmounts=REWARD_AMOUNTS, canChooseRoutines=True, plan=plan)
 
+    def completion_history(self, now):
+        today = datetime.fromtimestamp(now / 1000, TIME_ZONE).date()
+        plans = self.data['plans']
+        one_day = timedelta(days=1)
+
+        def record(date):
+            day = date.isoformat()
+            plan = plans.get(day)
+            if not plan or not plan['tasks']:
+                return dict(day=day, status='unplanned')
+
+            deadline = plan['deadline']
+            cutoff = timestamp(day, deadline)
+            times = [task.get('finishedAt') for task in plan['tasks']]
+            finished_at = None if None in times else max(times)
+            if finished_at is not None:
+                status = 'complete' if finished_at <= cutoff else 'late'
+            elif date == today and now <= cutoff:
+                status = 'pending'
+            else:
+                status = 'incomplete'
+            return dict(day=day, status=status, deadline=deadline, finishedAt=finished_at)
+
+        days = [record(today - timedelta(days=offset)) for offset in range(364, -1, -1)]
+        latest = days[-1]
+        cutoff = timestamp(latest['day'], latest.get('deadline', self.data['defaults']['deadline']))
+        streak = 0
+        cursor = today
+        if latest['status'] in {'pending', 'unplanned'} and now <= cutoff:
+            cursor -= one_day
+        while record(cursor)['status'] == 'complete':
+            streak += 1
+            cursor -= one_day
+        return dict(days=days, streak=streak)
+
     def action(self, body, state):
         plan = copy.deepcopy(state['plan'])
         day, now = state['day'], state['now']
@@ -452,6 +489,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == '/api/state':
             self.api()
+        elif self.path == '/api/history':
+            store = self.server.store
+            with store.lock:
+                history = store.completion_history(time.time_ns() // 1_000_000)
+            self.json(200, history)
         elif self.path in FILES:
             name, mime = FILES[self.path]
             content = (ROOT / 'web' / name).read_bytes()

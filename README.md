@@ -25,6 +25,10 @@ You need **macOS** and **Python 3.9+**. The server uses the Python standard libr
 - On Mac or iPad, undo a task completion within 15 seconds, including the final task. The TV dashboard updates to show the restored progress.
 - On a TV connected to the same network, open the same LAN address with `/tv` appended in TV Bro. The silent dashboard refreshes every four seconds with the current task, elapsed time, next task, and progress.
 
+## Completion history
+
+Select **完成记录** on the planner to see a daily heatmap for the past year and your current streak. A date lights up when all scheduled tasks are marked complete by its deadline. Days without a plan break the streak. Select a date to see its deadline and actual completion time.
+
 ## Local data and network
 
 Keep the host Mac on while using the planner. After restarting the Mac, start the server again. Plans, defaults, and completion records are stored on the host, by default at `data/schedule.json`. The service has no login and is intended for a trusted home network.

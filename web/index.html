@@ -17,7 +17,10 @@
   <div class="shell">
     <header class="site-header">
       <div class="brand"><img src="/icon.png" width="42" height="42" alt=""><span>Mario Schedule</span></div>
-      <div id="connection" class="connection" role="status">正在连接 Mac</div>
+      <div class="header-actions">
+        <a class="header-link" href="/history">完成记录</a>
+        <div id="connection" class="connection" role="status">正在连接 Mac</div>
+      </div>
     </header>
     <main id="app" aria-busy="true"><p class="loading">正在读取今晚的安排…</p></main>
     <footer class="site-version">版本 v{{VERSION}}</footer>
